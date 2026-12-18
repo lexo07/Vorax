@@ -1,0 +1,79 @@
+plugins {
+    id 'java'
+    id 'net.neoforged.moddev' version '2.0.49-beta'
+}
+group = 'io.github.lexlavelock'
+version = '1.0.0'
+base { archivesName = 'vorax-neoforge-1.21.1' }
+java { toolchain.languageVersion = JavaLanguageVersion.of(21) }
+neoForge {
+    version = '21.1.268'
+    mods {
+        vorax { sourceSet sourceSets.main }
+    }
+    runs {
+        client { client() }
+        server { server() }
+    }
+}
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+tasks.withType(AbstractArchiveTask).configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
+
+// The live client checks are a separate mod for disposable worlds.
+sourceSets.test {
+    java.srcDir 'verification'
+    java.exclude 'client/**'
+    compileClasspath += sourceSets.main.compileClasspath
+    runtimeClasspath += sourceSets.main.runtimeClasspath
+}
+
+def artifact = tasks.named('jar', Jar).flatMap { it.archiveFile }
+def verifySkin = tasks.register('checkAtlas', JavaExec) {
+    group = 'verification'
+    description = 'Check the skin, eyes, mouth and claw alignment inside the built JAR.'
+    dependsOn tasks.named('jar'), tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'AtlasCheck'
+    inputs.file(artifact)
+    doFirst { args artifact.get().asFile.absolutePath }
+}
+def verifyGait = tasks.register('checkPulls', JavaExec) {
+    group = 'verification'
+    description = 'Check each tunnel pull against the supporting hand.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'io.github.lexlavelock.vorax.PullCheck'
+}
+def verifyAudio = tasks.register('checkSounds') {
+    group = 'verification'
+    description = 'Check that every registered sound has clips and an English subtitle.'
+    dependsOn tasks.named('jar')
+    inputs.file(artifact)
+    doLast {
+        new java.util.zip.ZipFile(artifact.get().asFile).withCloseable { zip ->
+            def base = 'assets/vorax/'
+            def readJson = { name ->
+                zip.getInputStream(zip.getEntry(base + name)).withCloseable {
+                    new groovy.json.JsonSlurper().parse(it, 'UTF-8')
+                }
+            }
+            def bank = readJson('sounds.json')
+            def en = readJson('lang/en_us.json')
+            def clips = [] as Set
+            bank.each { id, event ->
+                if (!event.sounds || !en[event.subtitle]) throw new GradleException("Missing audio or subtitle for $id")
+                event.sounds.each { sound ->
+                    def path = base + 'sounds/' + sound.split(':').last() + '.ogg'
+                    if (!zip.getEntry(path)?.size) throw new GradleException("Unresolved sound $sound")
+                    clips.add(path)
+                }
+            }
+            if (bank.size() != 23 || clips.size() != 35) throw new GradleException('Incomplete Vorax sound bank')
+            logger.lifecycle("Checked ${bank.size()} events and ${clips.size()} sound files.")
+        }
+    }
+}
+tasks.named('check') { dependsOn verifySkin, verifyGait, verifyAudio }

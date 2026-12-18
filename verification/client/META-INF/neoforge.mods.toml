@@ -1,0 +1,7 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="All Rights Reserved"
+[[mods]]
+modId="vorax_checks"
+version="1.0.0"
+displayName="Vorax client checks"

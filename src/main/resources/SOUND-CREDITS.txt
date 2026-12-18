@@ -1,0 +1,114 @@
+Vorax | Sound credits
+
+Schizo Cave Dweller 1.21.1 supplies four complete chase calls and fourteen excerpts. Original rights retained. Do not redistribute without permission.
+Only the directly sourced Freesound clips are CC0 1.0, as marked on their pages.
+https://creativecommons.org/publicdomain/zero/1.0/
+Seven additional recordings via Pixabay, credited below under the Pixabay Content License.
+https://pixabay.com/service/license-summary/
+Each clip uses one recording. Edits include trimming, mono conversion, fades and gain.
+Time ranges are in seconds. Hashes identify the original Cave Dweller recordings.
+
+scrape0.ogg   0.00 to 2.54   Schizo Cave Dweller 1.21.1 / assets/cave_dweller/sounds/cavenoise_1.ogg
+Source SHA-256 d766c40e0d7c9570aacef3977495e765e571723289e1f7eaf3d94e8776f231b3
+
+breath0.ogg   11.68 to 12.91   Big Demon Breathing by EwanPenman11
+https://freesound.org/people/EwanPenman11/sounds/671179/
+
+breath1.ogg   29.19 to 30.76   Big Demon Breathing by EwanPenman11
+https://freesound.org/people/EwanPenman11/sounds/671179/
+
+grip0.ogg   0.64 to 2.85   Schizo Cave Dweller 1.21.1 / assets/cave_dweller/sounds/dweller_hurt_1.ogg
+Source SHA-256 5e0db48a31a89ee006db96e396633ef2db7faf8c318e65258ab340352c1aa854
+
+grip1.ogg   0.49 to 2.73   Schizo Cave Dweller 1.21.1 / assets/cave_dweller/sounds/dweller_hurt_2.ogg
+Source SHA-256 7bdee2da87e6b3aad0b8385ab4eab8d8b64cb9d8e396cbd2c77d4233abe82474
+
+grip2.ogg   0.48 to 2.92   Schizo Cave Dweller 1.21.1 / assets/cave_dweller/sounds/dweller_hurt_3.ogg
+Source SHA-256 af78ce3f90fd61320e9df29fb19b0fe6e4fa6f52da1323838e6fc1169aa9298c
+
+grip3.ogg   0.25 to 2.79   Schizo Cave Dweller 1.21.1 / assets/cave_dweller/sounds/dweller_hurt_4.ogg
+Source SHA-256 25263d7a42f49c30205204872d6062402e4653cfeab752d7edce655e1a8c9e84
+
+cry0.ogg   1.85 to 5.32   Schizo Cave Dweller 1.21.1 / assets/cave_dweller/sounds/chase_1.ogg
+Source SHA-256 94e62079b94e8caf5dba3de9962f584289e5fa946c27382414920ffbbb69b187
+
+cry1.ogg   1.68 to 5.48   Schizo Cave Dweller 1.21.1 / assets/cave_dweller/sounds/chase_4.ogg
+Source SHA-256 798a6638b61ea4c13ecf40f8c2bc1a32a1495af5c7393b53b3c456fba5d61cf8
+
+rage0.ogg   0.02 to 4.41   Schizo Cave Dweller 1.21.1 / assets/cave_dweller/sounds/flee_1.ogg
+Source SHA-256 5b30c52d13c4eab4285d3466486d3447c49fea83d156c44b21541d9dc2172165
+
+rage1.ogg   0.02 to 4.13   Schizo Cave Dweller 1.21.1 / assets/cave_dweller/sounds/flee_2.ogg
+Source SHA-256 a75e842f6caa1e5c2bab35527c76a8aa2fc6241aef311162f2f0fbdee68556f2
+
+blow0.ogg   0.10 to 0.75   breaking_concrete by zatar
+https://freesound.org/people/zatar/sounds/755522/
+
+pounce0.ogg   2.12 to 4.94   Schizo Cave Dweller 1.21.1 / assets/cave_dweller/sounds/chase_2.ogg
+Source SHA-256 86be700ec66e18c2d009833403c3bebd7134dcdbb8cf648f0d75aa6f0727ac70
+
+pounce1.ogg   2.32 to 4.87   Schizo Cave Dweller 1.21.1 / assets/cave_dweller/sounds/chase_3.ogg
+Source SHA-256 6ef6b66f78e215cdcc81312fee7834e55654e059969a2ff7d739211f443e996d
+
+sniff0.ogg   0.04 to 0.84   Sniff by OwlStorm
+https://freesound.org/people/OwlStorm/sounds/151218/
+
+echo0.ogg   1.43 to 4.42   CyclopsMonster by jonccox
+https://freesound.org/people/jonccox/sounds/191809/
+
+rattle0.ogg   3.72 to 6.52   Voice_Monster_Rattle_Mono.wav by Nox_Sound
+https://freesound.org/people/Nox_Sound/sounds/496080/
+
+snap0.ogg   0.00 to 0.77   Schizo Cave Dweller 1.21.1 / assets/cave_dweller/sounds/spotted.ogg
+Source SHA-256 8027ee68baf24385890c094413db238036ef187ec0db578183d1af8abdcd41ba
+
+cast0.ogg   0.01 to 0.93   Schizo Cave Dweller 1.21.1 / assets/cave_dweller/sounds/disappear.ogg
+Source SHA-256 f9592115f6e83fd6f8b770cc5f5caedb08e9e4b2bd0d3018e4a17e8f41579e41
+
+bite0.ogg   0.00 to 0.52   DeathCrunch Gore SFX Blood and Bone by AKkingStudio
+https://freesound.org/people/AKkingStudio/sounds/784768/
+
+death0.ogg   0.00 to 5.40   Schizo Cave Dweller 1.21.1 / assets/cave_dweller/sounds/dweller_death.ogg
+Source SHA-256 1eb1fa0fb9fc4af04149a63a5c72eced61672bce0d49593adfe7daec79f1f1be
+
+rumble0.ogg   14.76 to 18.38   Monster 13 / chiiri
+https://pixabay.com/sound-effects/horror-monster-13-337347/
+
+snarl0.ogg   3.32 to 8.28   Monster 13 / chiiri
+https://pixabay.com/sound-effects/horror-monster-13-337347/
+
+lurking0.ogg   0.21 to 7.14   Lurking Horror Monster / AlesiaDavina
+https://pixabay.com/sound-effects/horror-horror-sound-lurking-horror-monster-189948/
+
+lurking1.ogg   7.22 to 14.36   Lurking Horror Monster / AlesiaDavina
+https://pixabay.com/sound-effects/horror-horror-sound-lurking-horror-monster-189948/
+
+scream0.ogg   0.10 to 4.65   Monster Roar 02 / zerokingfull (Freesound)
+https://pixabay.com/sound-effects/horror-monster-roar-02-102957/
+
+growling0.ogg   0.00 to 5.52   Creepy Monster Growling / DRAGON-STUDIO
+https://pixabay.com/sound-effects/horror-creepy-monster-growling-472378/
+
+mutter0.ogg   0.00 to 4.47   Monster Howl / Bananaboatman33 (Freesound)
+https://pixabay.com/sound-effects/horror-monster-howl-85304/
+
+warning0.ogg   0.44 to 8.36   Monster Breath / AlesiaDavina
+https://pixabay.com/sound-effects/horror-horror-sound-monster-breath-189934/
+
+nearby0.ogg   0.51 to 4.72   Monster breathing / Zrte (Freesound)
+https://pixabay.com/sound-effects/film-special-effects-monster-breathing-67456/
+
+nearby1.ogg   14.05 to 18.91   Monster breathing / Zrte (Freesound)
+https://pixabay.com/sound-effects/film-special-effects-monster-breathing-67456/
+
+chase_1.ogg   Complete original / assets/cave_dweller/sounds/chase_1.ogg
+Original SHA-256 94e62079b94e8caf5dba3de9962f584289e5fa946c27382414920ffbbb69b187
+
+chase_2.ogg   Complete original / assets/cave_dweller/sounds/chase_2.ogg
+Original SHA-256 86be700ec66e18c2d009833403c3bebd7134dcdbb8cf648f0d75aa6f0727ac70
+
+chase_3.ogg   Complete original / assets/cave_dweller/sounds/chase_3.ogg
+Original SHA-256 6ef6b66f78e215cdcc81312fee7834e55654e059969a2ff7d739211f443e996d
+
+chase_4.ogg   Complete original / assets/cave_dweller/sounds/chase_4.ogg
+Original SHA-256 798a6638b61ea4c13ecf40f8c2bc1a32a1495af5c7393b53b3c456fba5d61cf8

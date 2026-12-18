@@ -1,0 +1,22 @@
+# Gradle and development clients
+.gradle/
+build/
+out/
+run/
+runs/
+logs/
+*.log
+*.jar
+!gradle/wrapper/gradle-wrapper.jar
+*.class
+/gradle.properties
+/.env*
+/local.properties
+/libs/
+.idea/
+.vscode/
+*.iml
+__pycache__/
+*.py[cod]
+.DS_Store
+Thumbs.db

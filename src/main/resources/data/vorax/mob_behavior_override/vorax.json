@@ -1,0 +1,10 @@
+{
+  "priority": 20,
+  "perception": {
+    "hasTrueSight": false,
+    "canSwitchTargets": true,
+    "packTactics": false,
+    "canSearch": false,
+    "canLookAround": false
+  }
+}

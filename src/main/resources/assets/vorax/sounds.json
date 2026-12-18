@@ -1,0 +1,152 @@
+{
+  "scrape": {
+    "subtitle": "subtitles.vorax.scrape",
+    "sounds": [
+      "vorax:scrape0"
+    ]
+  },
+  "breath": {
+    "subtitle": "subtitles.vorax.breath",
+    "sounds": [
+      "vorax:breath0",
+      "vorax:breath1"
+    ]
+  },
+  "grip": {
+    "subtitle": "subtitles.vorax.grip",
+    "sounds": [
+      "vorax:grip0",
+      "vorax:grip1",
+      "vorax:grip2",
+      "vorax:grip3"
+    ]
+  },
+  "cry": {
+    "subtitle": "subtitles.vorax.cry",
+    "sounds": [
+      "vorax:cry0",
+      "vorax:cry1"
+    ]
+  },
+  "rage": {
+    "subtitle": "subtitles.vorax.rage",
+    "sounds": [
+      "vorax:rage0",
+      "vorax:rage1"
+    ]
+  },
+  "blow": {
+    "subtitle": "subtitles.vorax.blow",
+    "sounds": [
+      "vorax:blow0"
+    ]
+  },
+  "pounce": {
+    "subtitle": "subtitles.vorax.pounce",
+    "sounds": [
+      "vorax:pounce0",
+      "vorax:pounce1"
+    ]
+  },
+  "sniff": {
+    "subtitle": "subtitles.vorax.sniff",
+    "sounds": [
+      "vorax:sniff0"
+    ]
+  },
+  "echo": {
+    "subtitle": "subtitles.vorax.echo",
+    "sounds": [
+      "vorax:echo0"
+    ]
+  },
+  "rattle": {
+    "subtitle": "subtitles.vorax.rattle",
+    "sounds": [
+      "vorax:rattle0"
+    ]
+  },
+  "snap": {
+    "subtitle": "subtitles.vorax.snap",
+    "sounds": [
+      "vorax:snap0"
+    ]
+  },
+  "cast": {
+    "subtitle": "subtitles.vorax.cast",
+    "sounds": [
+      "vorax:cast0"
+    ]
+  },
+  "bite": {
+    "subtitle": "subtitles.vorax.bite",
+    "sounds": [
+      "vorax:bite0"
+    ]
+  },
+  "death": {
+    "subtitle": "subtitles.vorax.death",
+    "sounds": [
+      "vorax:death0"
+    ]
+  },
+  "rumble": {
+    "subtitle": "subtitles.vorax.rumble",
+    "sounds": [
+      "vorax:rumble0"
+    ]
+  },
+  "snarl": {
+    "subtitle": "subtitles.vorax.snarl",
+    "sounds": [
+      "vorax:snarl0"
+    ]
+  },
+  "lurking": {
+    "subtitle": "subtitles.vorax.lurking",
+    "sounds": [
+      "vorax:lurking0",
+      "vorax:lurking1"
+    ]
+  },
+  "scream": {
+    "subtitle": "subtitles.vorax.scream",
+    "sounds": [
+      "vorax:scream0"
+    ]
+  },
+  "growling": {
+    "subtitle": "subtitles.vorax.growling",
+    "sounds": [
+      "vorax:growling0"
+    ]
+  },
+  "mutter": {
+    "subtitle": "subtitles.vorax.mutter",
+    "sounds": [
+      "vorax:mutter0"
+    ]
+  },
+  "warning": {
+    "subtitle": "subtitles.vorax.warning",
+    "sounds": [
+      "vorax:warning0"
+    ]
+  },
+  "nearby": {
+    "subtitle": "subtitles.vorax.nearby",
+    "sounds": [
+      "vorax:nearby0",
+      "vorax:nearby1"
+    ]
+  },
+  "hunt": {
+    "subtitle": "subtitles.vorax.hunt",
+    "sounds": [
+      "vorax:chase_1",
+      "vorax:chase_2",
+      "vorax:chase_3",
+      "vorax:chase_4"
+    ]
+  }
+}

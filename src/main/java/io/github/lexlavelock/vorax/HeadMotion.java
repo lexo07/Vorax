@@ -1,0 +1,79 @@
+package io.github.lexlavelock.vorax;
+
+import net.minecraft.util.Mth;
+import net.minecraft.world.phys.Vec3;
+
+/** Render-time inertia in ticks. Only free motion is filtered. The skull,
+ * teeth and neck still pass through the rigid contact solver afterwards. */
+final class HeadMotion {
+    private static final double TURN=2*Math.PI/3;
+    private static final class Axis {
+        double value=Double.NaN, velocity;
+
+        double follow(double goal,double dt,double rate,double limit,boolean reset){
+            if(reset||!Double.isFinite(value)){
+                value=goal;velocity=0;
+            }else if(dt>0){
+                // Exact critically damped response to a constant target. Bound
+                // the acceleration demand when the target suddenly switches.
+                double max=2*limit/rate;
+                double error=Mth.clamp(value-goal,-max,max);
+                double k=velocity+rate*error;
+                double decay=Math.exp(-rate*dt);
+                double travel=(error+k*dt)*decay-error;
+                value+=Mth.clamp(travel,-limit*dt,limit*dt);
+                velocity=Mth.clamp((velocity-rate*k*dt)*decay,-limit,limit);
+            }
+            return value;
+        }
+    }
+    private final Axis x=new Axis(),height=new Axis(),z=new Axis();
+    private final Axis pan=new Axis(),pitch=new Axis(),roll=new Axis();
+    private float yawOffset,pitchOffset;
+    float tilt;
+
+    Vec3 suspend(Vec3 target,Vec3 neck,double level,float step,float dt,boolean free){
+        // Horizontal movement follows the body, not a point in the cave.
+        // Only height uses the world frame so a riser cannot kick the chin.
+        boolean reset=!free||dt>=3||Math.abs(height.value-level)>1.65;
+        double side=x.follow(target.x,dt,1.94,.20,reset);
+        double forward=z.follow(target.z,dt,1.84,.20,reset);
+        double y=height.follow(level,dt,Mth.lerp(step,2.05,.73),.215+.17*step,reset);
+        if(reset)return target;
+        // When dropping to the next tread, the ribs arrive first. Use
+        // the remaining neck travel rather than hanging from the old step.
+        double room=1-step;
+        double offset=Mth.clamp(y-level,-.39,.19+.17*room);
+        return new Vec3(Mth.clamp(side,neck.x-.35,neck.x+.35),
+            Mth.clamp(target.y+offset,neck.y-.095,neck.y+.44+.20*room),
+            Mth.clamp(forward,target.z-.20,Math.min(target.z+.20,neck.z+.45+.21*room)));
+    }
+
+    void turn(float yaw,float down,float lean,float dt,boolean tracking,boolean held,
+              float stride,float beat,float tremor,float breath){
+        float baseYaw=yaw,basePitch=down;
+        // A target directly behind the spine must not alternate between
+        // the opposite neck stops on successive samples of atan2.
+        if(tracking&&Math.abs(yaw)>2.83&&Math.abs(pan.value)>1.65)
+            yaw=(float)Math.copySign(TURN,pan.value);
+        double want=Mth.clamp(yaw,-TURN,TURN);
+        if(tracking){
+            // The sockets follow the quarry. Leave a small amount of play
+            // for the stride and a delayed roll from the loaded shoulder.
+            want+=.022*stride*Math.sin(beat-1.24)+.027*tremor;
+            down+=.030f*stride*(float)Math.cos(2*beat-1.73)+.011f*breath;
+        }
+        double a=pan.follow(Mth.clamp(want,-TURN,TURN),dt,tracking?1.45:1.12,.220,held||dt>=3);
+        double b=pitch.follow(down,dt,tracking?1.52:1.25,.151,held||dt>=3);
+        tilt=(float)roll.follow(lean,dt,1.19,.118,held||dt>=3);
+        yawOffset=(float)a-baseYaw;
+        pitchOffset=(float)b-basePitch;
+    }
+    float yaw(float goal){
+        float angle=goal+yawOffset;
+        if(angle>Mth.PI)angle-=Mth.TWO_PI;
+        if(angle< -Mth.PI)angle+=Mth.TWO_PI;
+        return Mth.clamp(angle,-2.0943952f,2.0943952f);
+    }
+    float down(float goal){return goal+pitchOffset;}
+}
