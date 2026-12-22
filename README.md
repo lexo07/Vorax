@@ -1,6 +1,12 @@
 <h1 align="center"><strong>Vorax</strong> (<em>VOR-aks</em>)</h1>
 <p align="center"><em>Latin, adj. — ravenous, devouring, consuming.</em></p>
 
+<p align="center">
+  <a href="https://github.com/lexo07"><picture><source media="(max-width: 560px)" srcset="docs/buttons/github-compact.png"><img src="docs/buttons/github.png" alt="GitHub · lexo07"></picture></a>
+  <a href="https://discord.gg/CzkPEhrVDC"><picture><source media="(max-width: 560px)" srcset="docs/buttons/discord-compact.png"><img src="docs/buttons/discord.png" alt="Join the Discord server"></picture></a>
+  <a href="https://x.com/Iexo07"><picture><source media="(max-width: 560px)" srcset="docs/buttons/twitter-compact.png"><img src="docs/buttons/twitter.png" alt="Twitter / X · @Iexo07"></picture></a>
+</p>
+
 > For twenty blocks, a zombie kept pace with me on the other side of the wall. I could hear it dragging its feet every time I stopped to put up a torch.
 >
 > Halfway through a groan, it went quiet.
