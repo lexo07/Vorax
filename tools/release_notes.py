@@ -15,13 +15,16 @@ def render(text,version):
         text=re.sub(title,r"## \1",text,flags=re.M)
     headings=list(re.finditer(r"^## (.+)$",text,re.M))
     matches=[i for i,h in enumerate(headings) if re.fullmatch(
-        rf"(?:v?{re.escape(version)}|\[v?{re.escape(version)}\]\([^)]+\))(?: +[-â€“] +\d{{4}}-\d{{2}}-\d{{2}})?",h[1].strip())]
+        rf"(?:v?{re.escape(version)}|\[v?{re.escape(version)}\]\([^)]+\))(?: +[-\u2013] +\d{{4}}-\d{{2}}-\d{{2}})?",h[1].strip())]
     if len(matches)!=1:
         raise ValueError(f"Expected one changelog entry for {version}")
     i=matches[0]
     body=text[headings[i].end():headings[i+1].start() if i+1<len(headings) else None].strip()
     if re.search(r"(?im)\b(TODO|TBD|FIXME|PLACEHOLDER|UNRELEASED)\b|^[-*]\s*(?:none|n/a|bug fixes|various improvements|miscellaneous fixes)\.?[ \t]*$",body):
         raise ValueError("Replace placeholders and generic bullets with concrete changes")
+    if re.search(r"(?im)^(?:[-*] +)?(?:replace (?:the |your )?(?:previous|old) jar\b|"
+                 r"install vorax on (?:both |the )|(?:vorax (?:v?\d\S* )?)?requires minecraft (?:java )?\d)",body):
+        raise ValueError("Keep installation steps and version requirements in the mod description")
     parts=re.split(r"^### (.+)$",body,flags=re.M)
     for title,content in zip(parts[1::2],parts[2::2]):
         if not re.search(r"^[-*] +\S",content,re.M):

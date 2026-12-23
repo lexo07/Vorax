@@ -4,8 +4,6 @@
 
 ## [1.1](https://github.com/lexo07/Vorax/releases/tag/v1.1)
 
-Replace the previous JAR on both the server and each client. Vorax 1.1 requires Minecraft Java 1.21.1 and NeoForge 21.1.200 or newer in the 21.1 series.
-
 ### New features
 
 - Added the Vorax Spawn Egg to the Spawn Eggs tab in Creative.
@@ -61,7 +59,5 @@ Replace the previous JAR on both the server and each client. Vorax 1.1 requires 
 
 - Hackers & Slashers stealth affects how easily Vorax sees you. Presence Footsteps supplies surface sounds for its hands and feet.
 - Simple Blood adds blood drips to the jaw. Ragdollified adds impact reactions to throws, with optional support for Amputation and Player Revive.
-
-Requires Minecraft Java 1.21.1 and NeoForge 21.1.200 or newer in the 21.1 series. Install Vorax on the server and each client. All integrations are optional.
 
 [Optional mods](https://github.com/lexo07/Vorax#playing-with-other-mods) · [Sound credits](https://github.com/lexo07/Vorax/blob/v1.0.0/src/main/resources/SOUND-CREDITS.txt)
