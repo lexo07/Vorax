@@ -20,6 +20,7 @@ final class VoiceLevels {
             case "grip2" -> "000000000000012258ceffffffffffeeddeeeeeeeedcccb850";
             case "grip3" -> "000001247acdeeeefffffefeeeedddcbbabbbaaaa99988765310";
             case "growling0" -> "013579acdddddcddccbaba998776767686899a9bbcbaccefffffffeedcddddddddcccbbbbbb9a98866667643433100000000000000000000";
+            case "hurt0" -> "6fbb8520";
             case "lurking0" -> "0000001368aaaabcbbbbbbceeeeeffecbbcddddddddddccbbabcddeeeeeeeeeeedbaaabbbccccdeeffeeefedeeeeedeeedddddedccccbbba9998776655444444444322210000";
             case "lurking1" -> "369bddddddeefeddddeeeeeeeeeffffeeeeeeeeedddddddddccccbbbccbbbbbbccdeedddccdddeefffffeddddefffeeffffeeddcccddeddddccbbbabbbbccba9aaaa986443331000";
             case "mutter0" -> "17ceeedcbbbbbbccdccdeddccccddddddeeeeefec867acdedcbbbbaaabcddeeeeeffeeddbacdddc842111000000";

@@ -12,6 +12,10 @@
       "vorax:breath1"
     ]
   },
+  "hurt": {
+    "subtitle": "subtitles.vorax.hurt",
+    "sounds": ["vorax:hurt0"]
+  },
   "grip": {
     "subtitle": "subtitles.vorax.grip",
     "sounds": [

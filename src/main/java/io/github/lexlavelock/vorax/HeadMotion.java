@@ -1,6 +1,8 @@
 package io.github.lexlavelock.vorax;
 
 import net.minecraft.util.Mth;
+import org.joml.Quaternionf;
+import org.joml.Matrix4f;
 import net.minecraft.world.phys.Vec3;
 
 /** Render-time inertia in ticks. Only free motion is filtered. The skull,
@@ -43,9 +45,9 @@ final class HeadMotion {
         // When dropping to the next tread, the ribs arrive first. Use
         // the remaining neck travel rather than hanging from the old step.
         double room=1-step;
-        double offset=Mth.clamp(y-level,-.39,.19+.17*room);
+        double offset=Mth.clamp(y-level,-.29,.13+.05*room);
         return new Vec3(Mth.clamp(side,neck.x-.35,neck.x+.35),
-            Mth.clamp(target.y+offset,neck.y-.095,neck.y+.44+.20*room),
+            Mth.clamp(target.y+offset,neck.y-.095,neck.y+.38+.03*room),
             Mth.clamp(forward,target.z-.20,Math.min(target.z+.20,neck.z+.45+.21*room)));
     }
 
@@ -69,11 +71,31 @@ final class HeadMotion {
         yawOffset=(float)a-baseYaw;
         pitchOffset=(float)b-basePitch;
     }
+    private final Quaternionf start=new Quaternionf(),end=new Quaternionf();
+    void limit(Matrix4f next,Matrix4f last,float dt,float verticalTravel,boolean walking){
+        // Take the last fitted height into the new foot frame before limiting
+        // travel. Otherwise a rising tread is counted twice.
+        float oldY=last.m31()-verticalTravel;
+        float dx=next.m30()-last.m30(),dy=next.m31()-oldY,dz=next.m32()-last.m32();
+        float length=(float)Math.sqrt(dx*dx+dy*dy+dz*dz);
+        float amount=Math.min(1,(walking?.17f:.30f)*dt/Math.max(.00001f,length));
+        limitTurn(next,last,dt);
+        next.setTranslation(last.m30()+dx*amount,oldY+dy*amount,last.m32()+dz*amount);
+    }
+    void limitTurn(Matrix4f next,Matrix4f last,float dt){
+        last.getNormalizedRotation(start);next.getNormalizedRotation(end);
+        float arc=2*(float)Math.acos(Math.min(1,Math.abs(start.dot(end))));
+        if(arc>.205f*dt){
+            float x=next.m30(),y=next.m31(),z=next.m32();
+            next.rotation(start.slerp(end,.205f*dt/arc)).setTranslation(x,y,z);
+        }
+    }
     float yaw(float goal){
         float angle=goal+yawOffset;
         if(angle>Mth.PI)angle-=Mth.TWO_PI;
         if(angle< -Mth.PI)angle+=Mth.TWO_PI;
-        return Mth.clamp(angle,-2.0943952f,2.0943952f);
+        // A re-aim from the corrected hinge never overrides the neck spring.
+        return Mth.clamp(angle,(float)pan.value-.042f,(float)pan.value+.042f);
     }
-    float down(float goal){return goal+pitchOffset;}
+    float down(float goal){return Mth.clamp(goal+pitchOffset,(float)pitch.value-.042f,(float)pitch.value+.042f);}
 }

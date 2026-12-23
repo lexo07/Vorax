@@ -137,6 +137,34 @@ final class Clearance {
         y0=Math.min(y0,m.m31()-y);y1=Math.max(y1,m.m31()+y);
         z0=Math.min(z0,m.m32()-z);z1=Math.max(z1,m.m32()+z);
     }
+    // A head must slide past a point or tuck under it. Never apply the
+    // stair solver here: a grazing chin can otherwise climb an entire block.
+    boolean fitHead(Matrix4f m){
+        double x=0,y=0,z=0;
+        for(int pass=0;pass<5;pass++){
+            double a=feet.x+x0+x,b=feet.y+y0+y,c=feet.z+z0+z;
+            double d=feet.x+x1+x,e=feet.y+y1+y,f=feet.z+z1+z;
+            if(x0+x< -span||x1+x>span||z0+z< -span||z1+z>span||y0+y< -3.2||y1+y>4.36)break;
+            boolean clear=true;
+            for(AABB box:nearby){
+                if(!box.intersects(a,b,c,d,e,f))continue;
+                double dx=d-box.minX<box.maxX-a?box.minX-d-EPS:box.maxX-a+EPS;
+                double dy=e-box.minY<box.maxY-b?box.minY-e-EPS:box.maxY-b+EPS;
+                double dz=f-box.minZ<box.maxZ-c?box.minZ-f-EPS:box.maxZ-c+EPS;
+                double vertical=Math.abs(dy)*(dy>0?1.6:1);
+                if(vertical<Math.min(Math.abs(dx),Math.abs(dz)))y+=dy;
+                else if(Math.abs(dx)<Math.abs(dz))x+=dx;
+                else z+=dz;
+                clear=false;break;
+            }
+            if(clear){
+                m.setTranslation(m.m30()+(float)x,m.m31()+(float)y,m.m32()+(float)z);
+                if(VERIFY)verify(new AABB(x0+x,y0+y,z0+z,x1+x,y1+y,z1+z));
+                return true;
+            }
+        }
+        return fitBox(m);
+    }
     boolean fitRigid(Matrix4f m){
         double lift=tread(x0,y0,z0,x1,y1,z1);
         if(Double.isFinite(lift)){
@@ -144,6 +172,9 @@ final class Clearance {
             if(VERIFY)verify(new AABB(x0,y0+lift,z0,x1,y1+lift,z1));
             return true;
         }
+        return fitBox(m);
+    }
+    private boolean fitBox(Matrix4f m){
         if(x1-x0+2*EPS>right-left||y1-y0+2*EPS>top-bottom||z1-z0+2*EPS>front-back)return false;
         double dx=Mth.clamp(0.,left+EPS-x0,right-EPS-x1);
         double dy=Mth.clamp(0.,bottom+EPS-y0,top-EPS-y1);
@@ -221,7 +252,11 @@ final class Clearance {
                 Vec3 clear=escape(h,pos,box);
                 if(clear!=pos)return prepare(h,clear,rotation,false);
             }
-            if(dy>=dx&&dy>=dz){
+            // An overhead point beside the path is a lateral boundary
+            // until the shoulders actually pass under it. Cutting off the
+            // entire ceiling a block early snaps the ribs down mid-stride.
+            boolean beside=floorFrame&&y0>=1.75&&Math.max(dx,dz)>.47;
+            if(!beside&&dy>=dx&&dy>=dz){
                 if(y0-.42>.42-y1)top=y0;else bottom=y1;
             }else if(dx>=dz){
                 if(x0>-x1)right=x0;else left=x1;

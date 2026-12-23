@@ -40,6 +40,12 @@ final class Rig {
             return x*Math.abs(axis[0].dot(n))+y*Math.abs(axis[1].dot(n))+z*Math.abs(axis[2].dot(n));
         }
         void fit(Clearance c){
+            // The nape and head share a clearance volume. Applying a stair
+            // lift to one end of this joint can pull it out of its socket.
+            if(part==NECK){
+                c.beginRigid();c.include(pose,part.w(),part.h(),part.d());
+                if(c.fitHead(pose)){axes();return;}
+            }
             c.bone(pose,part.w(),part.h(),part.d());
             axes();
         }
@@ -132,8 +138,31 @@ final class Rig {
                 upper.fit(c);
                 if(gap(base,upper)<=-.004f)break;
             }
+            // At a one-block elbow the torso can clear the corner while
+            // its longer thigh still projects through the previous wall.
+            // Center the limb on the hip along a free axis before refitting
+            // the shin. Keep the closest valid orientation if all are tight.
+            if(gap(base,upper)>0)fold(base,upper,c);
             join(upper,lower,c);
         }
+        if(gap(upper,lower)>0)fold(upper,lower,c);
+    }
+    private void fold(Box parent,Box child,Clearance c){
+        float best=gap(parent,child);
+        saved.set(child.pose);
+        for(int axis=0;axis<3;axis++){
+            child.pose.identity();
+            if(axis==0)child.pose.rotateX(1.5707963f);
+            if(axis==1)child.pose.rotateZ(1.5707963f);
+            child.pose.setTranslation(parent.pose.m30(),parent.pose.m31(),parent.pose.m32());
+            c.beginRigid();c.include(child.pose,child.part.w(),child.part.h(),child.part.d());
+            if(!c.fitHead(child.pose))continue;
+            child.axes();
+            float distance=gap(parent,child);
+            if(distance<best){best=distance;saved.set(child.pose);}
+            if(best<-.004f)break;
+        }
+        child.set(saved);
     }
 
     private void bridge(Box base,Box mid,Box end,Clearance c){
@@ -162,6 +191,14 @@ final class Rig {
             join(chest,neck,c);
             if(gap(neck,skull)<-.002f)return;
             join(skull,neck,c);
+        }
+        if(gap(neck,skull)>0){
+            // Anchor inside the already cleared skull. The existing collar
+            // takes up any distance back to the ribs without moving the head.
+            neck.set(skull.pose);
+            neck.pose.translate(0,-.13f,-.13f);
+            neck.fit(c);
+            if(gap(neck,skull)>0)neck.set(skull.pose);
         }
         if(gap(chest,neck)<=0)return;
         // A deep lunge or a hard landing exposes the base of the nape.
@@ -244,7 +281,7 @@ final class Rig {
         }
         return lift;
     }
-    void liftJaw(Matrix4f head,Quaternionf upright){
+    void liftJaw(Matrix4f head,Quaternionf upright,boolean walking){
         Box part=chest;
         float d=gap(part,jaw);
         if(d>.002f){part=hips;d=gap(part,jaw);}
@@ -252,7 +289,11 @@ final class Rig {
         if(upright!=null){
             // Slide out as well as up. The projecting chin clears the front
             // of the breastbone without levering the skull above the neck.
-            direction.set(0,.72f,.694f).rotate(upright);
+            if(walking){
+                // Separate toward the turned chin. Pushing along the spine's
+                // forward axis instead would jack up a sideways-looking head.
+                direction.set(delta.x,.18f,delta.z).normalize();
+            }else direction.set(0,.72f,.694f).rotate(upright);
             float amount=chinLift(part);
             if(amount<.42f){
                 head.translateLocal(amount*direction.x,amount*direction.y,amount*direction.z);

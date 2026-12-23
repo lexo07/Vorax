@@ -7,7 +7,7 @@ import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.phys.Vec3;
 
-/** A short detour during the opening stalk. All bearings are local or remembered. */
+/** A patrol or a short detour during a stalk. Only a stalk has a player trail. */
 final class Forage {
     final int until;
     int nextLook, wait, biteAt, stillAt, leaveAt;
@@ -35,17 +35,18 @@ final class Forage {
         double range=11*11;
         for(Zombie z:l.getEntitiesOfClass(Zombie.class,h.getBoundingBox().inflate(11,2,11))){
             double d=h.distanceToSqr(z);
-            if(d>=range||z.position().distanceToSqr(last)<81||!edible(l,z)||h.isAlliedTo(z))continue;
+            if(d>=range||last!=null&&z.position().distanceToSqr(last)<81||!edible(l,z)||h.isAlliedTo(z))continue;
             if(!Encounter.clear(l,h.getEyePosition(),z.getEyePosition(),h))continue;
             best=z;range=d;
         }
         return best;
     }
-    // A small fan of unlit pockets. Only one candidate gets a route search.
-    BlockPos choose(Hunter h,ServerLevel l,Vec3 last){
-        nextLook=h.tickCount+32;
+    // A small fan of pockets. Only one candidate gets a route search.
+    BlockPos choose(Hunter h,ServerLevel l,Vec3 last,BlockPos patrolGoal){
+        nextLook=h.tickCount+(last==null?16:32);
         meal=find(h,l,last);
         if(meal!=null)return meal.blockPosition();
+        if(patrolGoal!=null)return patrolGoal;
         var map=new Surface(l);
         var rng=h.getRandom();
         BlockPos choice=null;
@@ -53,12 +54,18 @@ final class Forage {
         for(int i=0;i<12;i++,angle+=2.4){
             int reach=4+rng.nextInt(5);
             var q=map.nearFloor(BlockPos.containing(h.position().add(Math.sin(angle)*reach,0,Math.cos(angle)*reach)),1);
-            if(q==null||!map.open(q.above(2))||!map.open(q.above())||!dark(l,q))continue;
+            if(q==null||!map.open(q.above(2))||!map.open(q.above()))continue;
             Vec3 pos=Vec3.atBottomCenterOf(q);
-            double gap=pos.distanceTo(last);
-            if(gap<13||gap>25)continue;
-            double score=-2*l.getBrightness(LightLayer.BLOCK,q)-.4*Math.abs(gap-17)+rng.nextDouble();
-            if(!Encounter.clear(l,pos.add(0,1.7,0),last.add(0,1.4,0),h))score+=4;
+            double score=-2*l.getBrightness(LightLayer.BLOCK,q)+rng.nextDouble();
+            if(last==null){
+                // An egg can be used anywhere. Prefer cover but still move in daylight.
+                if(dark(l,q))score+=35;
+            }else{
+                double gap=pos.distanceTo(last);
+                if(gap<13||gap>25||!dark(l,q))continue;
+                score-=.4*Math.abs(gap-17);
+                if(!Encounter.clear(l,pos.add(0,1.7,0),last.add(0,1.4,0),h))score+=4;
+            }
             if(score>best){best=score;choice=q;}
         }
         return choice;
@@ -78,7 +85,6 @@ final class Forage {
     }
     // No passengers, gravity or AI flags to restore if the hunt interrupts the lift.
     boolean lift(ServerLevel l,int age){
-        if(age<10)return true;
         if(start==null){
             start=meal.position();
             for(double height:new double[]{1.02,.82,.62}){
@@ -86,7 +92,9 @@ final class Forage {
             }
             if(rise==0)return false;
         }
-        double t=Math.min(1,(age-10)/19.);
+        // Keep the initial grip steady through the windup. A walking zombie
+        // can otherwise leave the hand during the ten ticks before the lift.
+        double t=Math.clamp((age-10)/19.,0,1);
         point=start.add(0,rise*t*t*(3-2*t),0);
         if(!clear(l,point))return false;
         meal.setDeltaMovement(Vec3.ZERO);

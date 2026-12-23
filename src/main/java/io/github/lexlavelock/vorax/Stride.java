@@ -26,11 +26,14 @@ final class Stride {
     private int onset=-200;
     private String envelope="";
     private float aperture,voicePitch=1;
+    private int injury,hitOnset=-200;
+    private float hitPitch=1;
+    private WeakReference<SoundInstance> hitVoice;
     float mouth(float tick){
         float age=(tick-onset)*voicePitch;
         if(age<0)return 0;
         float level=envelope.isEmpty()?ease((12-age)/6):VoiceLevels.at(envelope,age);
-        return aperture*level;
+        return Math.max(aperture*level,.68f*VoiceLevels.at(VoiceLevels.forClip("hurt0"),(tick-hitOnset)*hitPitch));
     }
     private WeakReference<SoundInstance> voice;
     float phase,old,speed,weight,sprint,oldSprint,bound,oldBound;
@@ -92,6 +95,19 @@ final class Stride {
         }
     }
     private void speak(Hunter h){
+        if(h.hurtSequence!=injury||!h.isAlive()){
+            injury=h.hurtSequence;
+            var manager=Minecraft.getInstance().getSoundManager();
+            var previous=hitVoice==null?null:hitVoice.get();
+            if(previous!=null)manager.stop(previous);
+            hitVoice=null;
+            if(h.isAlive()&&!h.isSilent()){
+                hitPitch=.81f+h.getRandom().nextFloat()*.23f;
+                hitOnset=h.tickCount;
+                var hit=new EntityBoundSoundInstance(Vorax.HURT.get(),SoundSource.HOSTILE,1.62f,hitPitch,h,h.getRandom().nextLong());
+                manager.play(hit);hitVoice=new WeakReference<>(hit);
+            }
+        }
         if(sequence==h.sequence&&h.isAlive())return;
         var manager=Minecraft.getInstance().getSoundManager();
         if(voice!=null&&voice.get()!=null)manager.stop(voice.get());

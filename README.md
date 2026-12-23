@@ -40,6 +40,8 @@ Despite standing nearly four blocks tall, Vorax can crouch through a two-block t
 
 Install Vorax on the server and on each player’s client. It requires NeoForge 21.1.200 or newer for Minecraft 1.21.1. You can play with just Vorax.
 
+To try it in Creative, look for the **Vorax Spawn Egg** under Spawn Eggs. Use it in a cave with room to move. For the full encounter, switch to Survival and run `/vorax omen` with cheats enabled.
+
 ## Playing with other mods
 
 ### Recommended optional mods
@@ -55,4 +57,4 @@ Install Vorax on the server and on each player’s client. It requires NeoForge 
 - **Ragdollified Amputation** - allows an execution to remove a player’s head when the player, death and headshot options are enabled.
 - **Ragdollified Player Revive** - keeps downed players out of ordinary hunts.
 
-[Settings and build guide](DEVELOPMENT.md) · [Sound credits](src/main/resources/SOUND-CREDITS.txt) · [License](LICENSE)
+[Changelog](CHANGELOG.md) · [Settings and build guide](DEVELOPMENT.md) · [Sound credits](src/main/resources/SOUND-CREDITS.txt) · [License](LICENSE)
