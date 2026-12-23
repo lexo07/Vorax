@@ -3,7 +3,7 @@ plugins {
     id 'net.neoforged.moddev' version '2.0.49-beta'
 }
 group = 'io.github.lexlavelock'
-version = '1.0.0'
+version = '1.1'
 base { archivesName = 'vorax-neoforge-1.21.1' }
 java { toolchain.languageVersion = JavaLanguageVersion.of(21) }
 neoForge {
@@ -71,9 +71,31 @@ def verifyAudio = tasks.register('checkSounds') {
                     clips.add(path)
                 }
             }
-            if (bank.size() != 23 || clips.size() != 35) throw new GradleException('Incomplete Vorax sound bank')
+            if (bank.size() != 24 || clips.size() != 36 || bank.hurt.sounds != ['vorax:hurt0'] ||
+                bank.findAll { k, v -> k != 'hurt' }.any { k, v -> 'vorax:hurt0' in v.sounds }) throw new GradleException('Incomplete Vorax sound bank')
             logger.lifecycle("Checked ${bank.size()} events and ${clips.size()} sound files.")
         }
     }
 }
-tasks.named('check') { dependsOn verifySkin, verifyGait, verifyAudio }
+
+def verifyPursuit = tasks.register('checkPursuit', JavaExec) {
+    group = 'verification'
+    description = 'Check pursuit cues, attention, reversals and per-player memory.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'io.github.lexlavelock.vorax.PursuitCheck'
+}
+tasks.named('check') { dependsOn verifySkin, verifyGait, verifyAudio, verifyPursuit }
+
+// Produce the exact Markdown to paste into GitHub and CurseForge.
+def releaseNotes = tasks.register('releaseNotes', Exec) {
+    def notes = layout.buildDirectory.file("release-notes/Vorax-${project.version}.md")
+    def metadata = file('src/main/resources/META-INF/neoforge.mods.toml')
+    inputs.files('CHANGELOG.md', 'tools/release_notes.py', metadata)
+    inputs.property('modVersion', project.version)
+    outputs.file(notes)
+    def python = providers.environmentVariable('PYTHON').getOrElse(System.getProperty('os.name').startsWith('Windows') ? 'python' : 'python3')
+    commandLine python, 'tools/release_notes.py', project.version.toString(),
+        '--metadata', metadata, '--out', notes.get().asFile
+}
+tasks.named('check') { dependsOn releaseNotes }

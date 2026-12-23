@@ -1,0 +1,67 @@
+# Changelog
+
+## Unreleased
+
+## [1.1](https://github.com/lexo07/Vorax/releases/tag/v1.1)
+
+Replace the previous JAR on both the server and each client. Vorax 1.1 requires Minecraft Java 1.21.1 and NeoForge 21.1.200 or newer in the 21.1 series.
+
+### New features
+
+- Added the Vorax Spawn Egg to the Spawn Eggs tab in Creative.
+- Vorax can now pick up your trail from blocks you mine or place. Digging around a corner or sealing a passage can give away which way you went.
+- A summoned Vorax can roam on its own and hunt adult zombies in the dark, even when everyone nearby is in Creative.
+
+### Combat and stalking
+
+- Vorax steps into its attacks and leads moving players. Its hook can catch you as you back away. The overhead smash still gives you time to dodge.
+- Hit Vorax in Creative and it will fight back briefly. You keep Creative immunity.
+- Vorax pays attention to how often you look back. It can wait in cover while you watch a passage, then move when you turn away.
+- The default search time after losing your trail increased from 14 to 60 seconds. Existing servers keep their configured `lostTrailSeconds` value.
+
+### Fixed
+
+- Fixed Vorax standing still after a direct summon when no Survival or Adventure player was nearby.
+- Fixed quick attacks missing players who simply walked sideways during the windup.
+- Fixed Vorax keeping pace with a sprinting player without ever trying to hit them.
+- Improved pathfinding around dripstone, slabs and tight bends. Vorax prefers an open floor route when one is available.
+- Fixed Vorax dropping a planned ceiling ambush halfway up the wall. It also lets go of low walls when it can safely land beside you.
+- Vorax checks for a crawlable gap beside a barricade before trying to break it. It checks again if the passage opens or closes during the chase.
+- Fixed Vorax losing the trail when it heard a player place the upper block of a barricade from farther away.
+- Smoothed head movement on uneven ground and shortened the hurt sound so repeated hits no longer overlap.
+
+### Performance
+
+- Vorax reuses clear stretches of its route as you move. Straight passages need fewer path searches, and searches around obstacles share a limit on how many blocks they check.
+
+[Server settings](https://github.com/lexo07/Vorax/blob/v1.1/DEVELOPMENT.md) · [Optional mods](https://github.com/lexo07/Vorax#playing-with-other-mods) · [Sound credits](https://github.com/lexo07/Vorax/blob/v1.1/src/main/resources/SOUND-CREDITS.txt)
+
+## [1.0.0](https://github.com/lexo07/Vorax/releases/tag/v1.0.0)
+
+### New features
+
+- Added Vorax, a predator that stalks players in Overworld caves. Three warning sounds precede its arrival.
+- Vorax can watch from behind a corner, hold its ground when spotted or fake a retreat and double back.
+- Footsteps, mining and scent can give away your position after you break line of sight. In multiplayer, Vorax can switch to an easier target.
+- Vorax also hunts zombies and can leave their remains behind.
+
+### Movement and attacks
+
+- Vorax crouches through two-block tunnels, crawls through one-block gaps and can leap from walls and ceilings.
+- It avoids water and follows the shoreline while it waits for you to come out.
+- Vorax can grab you with both hands, throw you against a wall or slam you into the ground. At close range, a bite can kill you outright.
+- It takes four strikes to break through a recently placed barricade or a closed door. Disabling `mobGriefing` prevents this.
+
+### Server settings
+
+- In `vorax-server.toml`, adjust spawn conditions, stalking time, how long Vorax follows a trail and how often it grabs players.
+- Set `breakBarricades` to `false` to protect builds independently of `mobGriefing`. Set `grabLookPercent` to `0` to disable forced camera turns.
+
+### Compatibility
+
+- Hackers & Slashers stealth affects how easily Vorax sees you. Presence Footsteps supplies surface sounds for its hands and feet.
+- Simple Blood adds blood drips to the jaw. Ragdollified adds impact reactions to throws, with optional support for Amputation and Player Revive.
+
+Requires Minecraft Java 1.21.1 and NeoForge 21.1.200 or newer in the 21.1 series. Install Vorax on the server and each client. All integrations are optional.
+
+[Optional mods](https://github.com/lexo07/Vorax#playing-with-other-mods) · [Sound credits](https://github.com/lexo07/Vorax/blob/v1.0.0/src/main/resources/SOUND-CREDITS.txt)

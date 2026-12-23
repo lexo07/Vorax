@@ -1,8 +1,10 @@
 {
   "entity.vorax.vorax": "Vorax",
+  "item.vorax.vorax_spawn_egg": "Vorax Spawn Egg",
   "effect.vorax.stunned": "Stunned",
   "subtitles.vorax.scrape": "Metal scrapes in the dark",
   "subtitles.vorax.breath": "Something draws breath",
+  "subtitles.vorax.hurt": "Vorax hurts",
   "subtitles.vorax.grip": "A guttural snarl",
   "subtitles.vorax.cry": "Vorax roars",
   "subtitles.vorax.rage": "Vorax howls in frustration",

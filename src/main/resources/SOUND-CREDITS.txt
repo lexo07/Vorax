@@ -17,6 +17,10 @@ https://freesound.org/people/EwanPenman11/sounds/671179/
 breath1.ogg   29.19 to 30.76   Big Demon Breathing by EwanPenman11
 https://freesound.org/people/EwanPenman11/sounds/671179/
 
+hurt0.ogg   0.177 to 0.449   Scream in pain by NachtmahrTV (CC0 1.0)
+https://freesound.org/people/NachtmahrTV/sounds/556706/
+Onset of the first cry, mono at 80% playback speed with a short fade.
+
 grip0.ogg   0.64 to 2.85   Schizo Cave Dweller 1.21.1 / assets/cave_dweller/sounds/dweller_hurt_1.ogg
 Source SHA-256 5e0db48a31a89ee006db96e396633ef2db7faf8c318e65258ab340352c1aa854
 
