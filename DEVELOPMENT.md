@@ -103,6 +103,8 @@ The skin and audio are already in the source tree. The build requires no additio
 
 ## Release notes
 
-Keep player-facing changes in the Unreleased section of CHANGELOG.md. Before tagging, compare the changes to the previous shipped tag and move them into a section for the new version. Put required upgrade steps first. Group new features, changes, fixes, performance and compatibility when applicable. For fixes, describe what triggered the problem and what happens now. Give old and new values for balance changes. Leave empty categories out.
+Keep player-facing changes in the Unreleased section of CHANGELOG.md. Before tagging, compare the changes to the previous shipped tag and move them into a section for the new version. Title the release with the mod name and version, such as Vorax 1.1. Start with what changed. Keep Minecraft and loader requirements and routine installation steps in the mod description. Mention a migration only when players need to take specific action to preserve a world or setting.
+
+Group new features, changes, fixes, performance and compatibility when applicable. For fixes, describe what triggered the problem and what happens now. Give old and new values for balance changes. Leave empty categories out.
 
 Run `./gradlew check` with Python 3.10 or newer available. The releaseNotes task checks the version against the mod metadata and writes the release body to `build/release-notes/Vorax-<version>.md`. Use the same body on GitHub and CurseForge. Verify the published text and the attached JAR against the build.
