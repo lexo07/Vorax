@@ -2,7 +2,7 @@
 
 ## [1.2](https://github.com/lexo07/Vorax/releases/tag/v1.2)
 
-### AI and spawning
+### Features
 
 - Reduced spawn warnings from three to one. The first spawn attempt occurs immediately or 3-36 seconds later.
 - Randomized the cooldown between encounters.
@@ -12,23 +12,17 @@
 - Improved sight in dark caves and tracking of mining and block placement sounds.
 - Vorax hunts zombies more often and can pause feeding to watch players.
 - Vorax can now cross shallow water.
-
-### Combat
-
 - Added left and right swipes and an upward scratch that disables shields.
 - Shortened attack windups. Vorax can charge mid-scream.
 - Removed ground slams. Grabs on players at 30% health or less now split 50/50 between bites and throws.
 - Increased throw distance. Vorax pursues lone players after a throw and can switch targets in groups.
-
-### Animations and sounds
-
 - Added a listening animation and a delayed footstep when mining stops.
 - Added a ledge climb with alternating handholds and a short recovery.
 - Crawling and crouching now adapt to tunnel size. Hand spacing adjusts to ledge width.
 - Replaced the hurt sound and added a growl during grabs.
 - Increased call range and synced jaw movement to each call.
 
-### Fixed
+### Bug Fixes
 
 - Unintended charges after brief breaks in line of sight.
 - Vorax ignoring players after a search or stopping outside melee range.
