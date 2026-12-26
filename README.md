@@ -28,9 +28,9 @@
 
 **Vorax** adds a predator to the caves of the Overworld. It hunts zombies and stalks players, sometimes watching from around a corner or pretending to retreat before a chase.
 
-If Vorax loses sight of you, it can follow your scent or listen for footsteps and the sound of mining. In multiplayer, it may switch targets if another player is easier to reach.
+If Vorax loses sight of you, it can follow your scent, listen for footsteps or investigate blocks you break and place. In multiplayer, it may switch targets if another player is easier to reach.
 
-Despite standing nearly four blocks tall, Vorax can crouch through a two-block tunnel and crawl through gaps just one block high. It can also climb walls, leap from ceilings and break through barricades. It avoids water, but may follow you along the shore until you climb out.
+Despite standing nearly four blocks tall, Vorax can crouch through a two-block tunnel and crawl through gaps just one block high. It can also climb walls, leap from ceilings and break through barricades. Vorax can wade through shallow water. In deeper pools, it may follow you along the shore until you climb out.
 
 <p align="center">
   <img src="docs/lava.png" width="800" alt="The silhouette of Vorax at the edge of a lava pool.">

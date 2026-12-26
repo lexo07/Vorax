@@ -18,19 +18,33 @@ import static io.github.lexlavelock.checks.Check.*;
 /** Run on the integrated server. Movements are in blocks per server tick. */
 final class EncounterChecks {
     static final boolean baseline=Boolean.getBoolean("vorax.baseline");
-    static final int[] MOVES={Hunter.SWIPE,Hunter.REEL,Hunter.MAUL,Hunter.HAMMER};
+    static final int[] MOVES={Hunter.SWIPE,Hunter.REEL,Hunter.MAUL,Hunter.RAKE};
     static final String[] PATHS={"still","walk across","backpedal","sprint across","sprint away","late sidestep","cover"};
-    static int sample,contact,count;
+    static volatile int sample;
+    static int contact,count;
     static Object feeding;
     static Vec3 start;
     static boolean raised,attacked;
+    static volatile double nearestFace=Double.POSITIVE_INFINITY;
+    static volatile int biteFrames;
+    static void measureBite(Object pose)throws Exception{
+        // The regular side bite must leave the skull in front of the player.
+        // The separate execution intentionally encloses the camera.
+        if(sample!=2||!(boolean)field(pose,"headValid")||!(field(pose,"sight") instanceof Vec3 eye))return;
+        var skull=(org.joml.Matrix4f)field(pose,"solvedHead");
+        var point=new org.joml.Vector3f((float)eye.x,(float)eye.y,(float)eye.z);
+        new org.joml.Matrix4f(skull).invert().transformPosition(point);
+        nearestFace=Math.min(nearestFace,point.z-4./12);
+        biteFrames++;
+    }
     static double moved;
     static int chase,attempts,previous,caught,followed;
     static final String[] RUNS={"circle left","circle right","back up","run","weave","reverse"};
     static volatile boolean walk;
-    static boolean sprinted;
+    static boolean sprinted,ranged;
+    static int movingTicks;
 
-    /** Real client movement packets. No position corrections during either chase. */
+    /** Real client movement packets, with separate melee and ranged starts. */
     static void play() throws Exception {
         if(stage==0){
             hall();fill(-5,0,-22,5,4,22,Blocks.AIR);
@@ -40,8 +54,8 @@ final class EncounterChecks {
         if(stage<=111){
             if(age==1){
                 clear();p.removeAllEffects();p.setHealth(20);p.invulnerableTime=0;
-                p.getFoodData().setFoodLevel(20);teleport(.5,-15.5,0,0);
-                sprinted=false;chase=landed=0;
+                p.getFoodData().setFoodLevel(20);teleport(.5,ranged?-10.5:-15.5,0,0);
+                sprinted=false;chase=landed=movingTicks=0;
             }
             if(age==10){
                 h=Vorax.TYPE.get().create(l);h.moveTo(.5,Y,-18.25,0,0);
@@ -50,18 +64,26 @@ final class EncounterChecks {
             if(age<12)return;
             if(age==12){
                 start=p.position();walk=true;
-                check(h.hurt(p.damageSources().playerAttack(p),2),"provoked during getaway");
+                if(ranged){
+                    var arrow=EntityType.ARROW.create(l);
+                    arrow.setOwner(p);arrow.setPos(h.getX(),h.getY()+1.7,h.getZ()+.35);
+                    check(h.hurt(p.damageSources().arrow(arrow,p),2),"provoked by simulated arrow hit");
+                }else check(h.hurt(p.damageSources().playerAttack(p),2),"provoked during getaway");
             }
             if(p.isSprinting())sprinted=true;
+            if(walk&&p.isSprinting()==(stage==111)&&p.getZ()>start.z+.05)movingTicks++;
             if(h.phase()==Hunter.Phase.HUNT&&chase==0)chase=age;
             if(h.action()==Hunter.HOLD||landed>0||age>=138||p.getZ()>20){
                 walk=false;
                 double run=p.position().distanceTo(start);
-                note("Play "+stage+" sprint="+sprinted+" travel="+run+" ticks="+age+" pursuit="+chase+
+                note("Play "+stage+" ranged="+ranged+" sprint="+sprinted+" travel="+run+" ticks="+age+" pursuit="+chase+
                     " attack="+h.action()+" hits="+landed+" health="+p.getHealth());
-                check(sprinted==(stage==111)&&run>5,"client sustained "+(stage==111?"sprint":"walk"));
+                if(!ranged)check(chase>12&&chase-12<=8,"close hit starts a charge promptly");
+                check(sprinted==(stage==111)&&movingTicks>=10&&run>(ranged?5:1.5),
+                    "client sustained "+(stage==111?"sprint":"walk")+(ranged?" after arrow":" after melee hit"));
                 check(chase>0&&(h.action()==Hunter.HOLD||landed==1)&&p.getZ()<20,"caught in open passage");
                 clear();next();
+                if(stage==112&&!ranged){ranged=true;stage=110;}
             }
             return;
         }
@@ -278,6 +300,8 @@ final class EncounterChecks {
     }
     static void egg() throws Exception {
         if(age==1){
+            note("Side bite camera gap "+nearestFace+" over "+biteFrames+" rendered frames");
+            check(biteFrames>0&&nearestFace>.36,"a normal side bite leaves room in front of the camera");
             fill(-4,0,1,4,3,1,Blocks.AIR);
             p.setGameMode(GameType.CREATIVE);
             teleport(.5,-3,0,0);p.setHealth(20);landed=0;

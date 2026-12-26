@@ -1,6 +1,37 @@
 # Changelog
 
-## Unreleased
+## [1.2](https://github.com/lexo07/Vorax/releases/tag/v1.2)
+
+### New features
+
+- Vorax can watch you over ledges, through low openings and from beneath an overhang. Catch it peering around a corner and it may slip away. Follow it and it can spring back around the bend.
+- Vorax listens for breaks in your mining. You might hear one last footstep after you put the pickaxe away.
+- During a standoff, Vorax can close the distance while you look away. Looking back can stop it. Sometimes it commits to the chase.
+- Vorax can double back to a passage it saw you use. Circle the same pillar often enough and it may turn around to meet you.
+- A retreat can lead to another stretch of stalking. Vorax can keep its distance until you settle back into mining.
+- Vorax hunts zombies more often. You can catch it feeding and see it turn to watch you.
+- Vorax now pulls itself over tall ledges one hand at a time. It braces a knee, plants a foot and needs a moment to regain its balance.
+
+### Changes
+
+- A single cave sound replaces the sequence of warnings. Vorax can arrive immediately or some time later. The wait between encounters varies, too.
+- Vorax sees exposed players more easily in dark caves and through gaps at floor level. It can investigate a block you broke or placed around a bend. Sneaking still muffles footsteps.
+- Vorax adjusts its posture to the space around its head and shoulders. It can spread its hands on a wide ledge, narrow its grip on broken stone and abandon a blocked climb.
+- Vorax wades through shallow water where it can keep its footing. It still follows the bank of a deep pool.
+- Vorax can swipe with either hand. A rising scratch can knock a shield aside. Swipes, hooks and bites land sooner, and Vorax can start running before it finishes screaming.
+- Grabs end in a throw or a bite. At 30% health or less, an eligible grab has an equal chance of either. Ground slams are gone.
+- Throws carry more force. Vorax follows a lone player after a throw and can switch to another player in a group.
+- Reworked the hurt sound and added a short growl for close encounters. Calls carry farther, and jaw movement follows the recording that plays.
+
+### Bug fixes
+
+- Fixed brief glimpses through a gap making Vorax charge as if you had circled back to confront it.
+- Fixed Vorax ignoring nearby players after a search and stopping just outside attack range.
+- Fixed Vorax failing to fight back in darkness with Hackers & Slashers installed.
+- Fixed the bracing hand passing through a corner and Vorax losing its footing when backing past a newly placed block.
+- Fixed lost momentum during a running hook and the awkward pause between leaving cover and leaping.
+- Fixed Vorax looking away during a climb, its head snapping down during a leap and its neck showing through its mouth. Side bites now leave room for the camera.
+- Fixed calls cutting each other off and a chase scream drowning out the first hit. Repeated damage leaves room for each snarl to finish.
 
 ## [1.1](https://github.com/lexo07/Vorax/releases/tag/v1.1)
 

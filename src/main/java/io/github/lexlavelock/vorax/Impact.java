@@ -4,7 +4,7 @@ import java.lang.reflect.Method;
 import java.util.*;
 import net.minecraft.server.level.*;
 import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
-import net.minecraft.core.particles.*;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.world.effect.*;
 import net.minecraft.world.entity.*;
 import net.minecraft.world.level.ClipContext;
@@ -91,29 +91,27 @@ final class Impact {
         p.stopUsingItem();
         p.addEffect(new MobEffectInstance(Vorax.STUN,ticks,0,physics,false,false));
     }
-    enum Style { WALL, SLAM, ARC, LEFT, RIGHT }
+    enum Style { WALL, ARC, LEFT, RIGHT }
     record Cast(Style style,Vec3 velocity){}
     private static final Style[] OPTIONS=Style.values();
-    private static final Vec3 DOWN=new Vec3(0,-2.65,0);
     // Validate at the grip and again at release. Only a grab pays for the
     // bounded sweep, never the pathfinder or the normal movement tick.
     static Cast choose(ServerPlayer p,Vec3 start,Vec3 forward,int first){
         for(int i=0;i<OPTIONS.length;i++){
             Style style=OPTIONS[(first+i)%OPTIONS.length];
             Vec3 velocity=switch(style){
-                case SLAM -> DOWN;
                 case WALL -> wall(p,start,forward);
-                case LEFT,RIGHT -> forward.yRot(style==Style.LEFT?1.5707963f:-1.5707963f).scale(.94).add(0,.32,0);
-                case ARC -> forward.scale(.65).add(0,.50,0);
+                case LEFT,RIGHT -> forward.yRot(style==Style.LEFT?1.5707963f:-1.5707963f).scale(1.18).add(0,.39,0);
+                case ARC -> forward.scale(.91).add(0,.61,0);
             };
             if(velocity==null)continue;
-            if(style==Style.SLAM||clearThrow(p,start,velocity))return new Cast(style,velocity);
+            if(clearThrow(p,start,velocity))return new Cast(style,velocity);
             if(style==Style.ARC){
                 Vec3 low=new Vec3(velocity.x,.34,velocity.z);
                 if(clearThrow(p,start,low))return new Cast(style,low);
             }
         }
-        return new Cast(Style.SLAM,DOWN);
+        return null;
     }
     private static Vec3 wall(ServerPlayer p,Vec3 start,Vec3 forward){
         Vec3 center=start.add(0,.92,0);
@@ -121,7 +119,7 @@ final class Impact {
             Vec3 v=forward.yRot(angle);
             var hit=p.level().clip(new ClipContext(center,center.add(v.scale(6)),ClipContext.Block.COLLIDER,ClipContext.Fluid.ANY,p));
             if(hit.getType()==HitResult.Type.BLOCK&&center.distanceTo(hit.getLocation())>=.9&&
-                p.level().getFluidState(hit.getBlockPos()).isEmpty())return v.scale(1.38).add(0,.075,0);
+                p.level().getFluidState(hit.getBlockPos()).isEmpty())return v.scale(1.56).add(0,.12,0);
         }
         return null;
     }
@@ -134,7 +132,8 @@ final class Impact {
             if(!p.level().noBlockCollision(p,sweep)){
                 // Reject a blocked launch or a head strike. A later dry wall
                 // or floor is a valid backstop, provided it has dry footing.
-                if(tick<1&&velocity.horizontalDistanceSqr()<1.4||d.y>0&&!p.level().noBlockCollision(p,box.move(0,d.y,0)))return false;
+                if(tick==0&&!p.level().noBlockCollision(p,box.expandTowards(d.normalize().scale(.64))))return false;
+                if(d.y>0&&!p.level().noBlockCollision(p,box.move(0,d.y,0)))return false;
                 var foot=box.getCenter().with(net.minecraft.core.Direction.Axis.Y,box.minY+.06);
                 var floor=p.level().clip(new ClipContext(foot,foot.add(0,-4.6,0),ClipContext.Block.COLLIDER,ClipContext.Fluid.ANY,p));
                 return floor.getType()==HitResult.Type.BLOCK&&p.level().getFluidState(floor.getBlockPos()).isEmpty();
@@ -144,14 +143,19 @@ final class Impact {
         }
         return false;
     }
-    static Vec3 throwPlayer(Hunter h,ServerPlayer p,Cast cast){
+    static Cast release(Hunter h,ServerPlayer p,Cast cast,Vec3 forward){
+        // A companion can close the lane during the lift. Try the remaining
+        // exits from the actual release point, then simply let the grip open.
+        if(!clearThrow(p,p.position(),cast.velocity)){
+            cast=choose(p,p.position(),forward,cast.style.ordinal()+1);
+            if(cast==null)return null;
+        }
         Vec3 speed=cast.velocity;
-        if(cast.style!=Style.SLAM&&!clearThrow(p,p.position(),speed))speed=DOWN;
         p.resetFallDistance();p.setOnGround(false);p.setDeltaMovement(speed);p.hurtMarked=true;
         p.connection.send(new ClientboundSetEntityMotionPacket(p));
         long now=p.level().getGameTime();
         flying.put(p.getUUID(),new Flight(h,p.serverLevel(),p.position(),speed,now,now+42));
-        return speed;
+        return cast;
     }
     // Mark the head as absent before the death ragdoll snapshots the mask.
     // Unlike severPart, this leaves no loose head in the world.
@@ -186,8 +190,7 @@ final class Impact {
         p.resetFallDistance();
         if(time<=f.startTick)return;
         // Movement packets can carry pre-grab collision flags during flight.
-        // Require a block under the feet or at the leading face. A vertical
-        // slam has no horizontal component and probes only beneath the feet.
+        // Require a block under the feet or at the leading face.
         // Restrict the query to blocks so a nearby entity cannot fake a wall.
         var box=p.getBoundingBox().deflate(.002,0,.002);
         var contact=box.expandTowards(f.velocity.x*.018,-.025,f.velocity.z*.018);
@@ -201,18 +204,8 @@ final class Impact {
         if(f.owner.doHurtTarget(p)){
             f.level.sendParticles(ParticleTypes.POOF,p.getX(),p.getY()+.35,p.getZ(),10,.35,.22,.35,.06);
             p.level().playSound(null,p.getX(),p.getY(),p.getZ(),Vorax.CRACK.get(),net.minecraft.sounds.SoundSource.HOSTILE,1.8f,.84f);
-            boolean heavy=f.velocity.y< -1||f.velocity.y>.52;
-            if(heavy){
-                var floor=p.getOnPos();
-                var material=f.level.getBlockState(floor);
-                if(!material.isAir())f.level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK,material),
-                    p.getX(),p.getY()+.07,p.getZ(),20,.41,.10,.41,.155);
-                if(!f.owner.isSilent())f.level.playSound(null,p.getX(),p.getY(),p.getZ(),
-                    net.minecraft.sounds.SoundEvents.MACE_SMASH_GROUND_HEAVY,net.minecraft.sounds.SoundSource.HOSTILE,2.3f,.78f);
-            }
             if(p.isAlive()&&!downed(p)){
-                double down=f.velocity.y>.52?-f.velocity.y:Math.min(-.18,f.velocity.y);
-                stun(p,22,tumble(p,new Vec3(f.velocity.x,down,f.velocity.z)));
+                stun(p,22,tumble(p,new Vec3(f.velocity.x,-.18,f.velocity.z)));
             }
         }
     }

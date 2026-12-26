@@ -2,6 +2,9 @@
   "priority": 20,
   "perception": {
     "hasTrueSight": false,
+    "visionRange": 22,
+    "fieldOfView": 140,
+    "lightSensibility": 12.0,
     "canSwitchTargets": true,
     "packTactics": false,
     "canSearch": false,

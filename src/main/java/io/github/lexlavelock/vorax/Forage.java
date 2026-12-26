@@ -10,7 +10,7 @@ import net.minecraft.world.phys.Vec3;
 /** A patrol or a short detour during a stalk. Only a stalk has a player trail. */
 final class Forage {
     final int until;
-    int nextLook, wait, biteAt, stillAt, leaveAt;
+    int nextLook, wait, biteAt, stillAt, leaveAt, noticedAt;
     Zombie meal;
     Vec3 start,point;
     private double rise;
@@ -29,11 +29,11 @@ final class Forage {
         for(var slot:z.getAllSlots())if(!slot.isEmpty())return false;
         return true;
     }
-    private Zombie find(Hunter h,ServerLevel l,Vec3 last){
-        if(!Vorax.FEED.get())return null;
+    static Zombie find(Hunter h,ServerLevel l,Vec3 last){
+        if(!h.hungry())return null;
         Zombie best=null;
-        double range=11*11;
-        for(Zombie z:l.getEntitiesOfClass(Zombie.class,h.getBoundingBox().inflate(11,2,11))){
+        double range=15*15;
+        for(Zombie z:l.getEntitiesOfClass(Zombie.class,h.getBoundingBox().inflate(15,3,15))){
             double d=h.distanceToSqr(z);
             if(d>=range||last!=null&&z.position().distanceToSqr(last)<81||!edible(l,z)||h.isAlliedTo(z))continue;
             if(!Encounter.clear(l,h.getEyePosition(),z.getEyePosition(),h))continue;
@@ -43,8 +43,10 @@ final class Forage {
     }
     // A small fan of pockets. Only one candidate gets a route search.
     BlockPos choose(Hunter h,ServerLevel l,Vec3 last,BlockPos patrolGoal){
-        nextLook=h.tickCount+(last==null?16:32);
-        meal=find(h,l,last);
+        // Keep pursuing a moving meal. Do not rescan the whole chamber
+        // or switch to a different zombie at every new path node.
+        if(meal==null)meal=find(h,l,last);
+        nextLook=h.tickCount+(meal!=null?8:last==null?22:32);
         if(meal!=null)return meal.blockPosition();
         if(patrolGoal!=null)return patrolGoal;
         var map=new Surface(l);
@@ -69,6 +71,10 @@ final class Forage {
             if(score>best){best=score;choice=q;}
         }
         return choice;
+    }
+    boolean pursuing(Hunter h,ServerLevel l){
+        return eligible(l,meal)&&!h.isAlliedTo(meal)&&h.distanceToSqr(meal)<=16*16
+            &&Encounter.clear(l,h.getEyePosition(),meal.getEyePosition(),h);
     }
     boolean contact(Hunter h,ServerLevel l){
         if(!eligible(l,meal)||h.isAlliedTo(meal)||!dark(l,h.blockPosition()))return false;

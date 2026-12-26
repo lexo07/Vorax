@@ -51,7 +51,7 @@ public final class Vorax {
         RAGE=sound("rage"),CRACK=sound("blow"),POUNCE=sound("pounce"),GRIP=sound("grip"),HURT=sound("hurt"),
         ECHO=sound("echo"),RATTLE=sound("rattle"),SNAP=sound("snap"),CAST=sound("cast"),BITE=sound("bite"),DEATH=sound("death");
     private static final ModConfigSpec.Builder CFG=new ModConfigSpec.Builder();
-    static final ModConfigSpec.IntValue DELAY=CFG.comment("Minimum accumulated seconds underground before the first warning. Adds up to the same amount at random.").defineInRange("firstWarning",300,5,86400);
+    static final ModConfigSpec.IntValue DELAY=CFG.comment("Minimum accumulated seconds underground before an encounter warning. Adds up to the same amount at random.").defineInRange("firstWarning",300,5,86400);
     static final ModConfigSpec.IntValue HEIGHT=CFG.defineInRange("maximumSpawnY",40,-64,320);
     static final ModConfigSpec.IntValue MAX=CFG.defineInRange("maximumHunters",3,0,16);
     static final ModConfigSpec.IntValue DARK=CFG.defineInRange("maximumBlockLight",7,0,15);

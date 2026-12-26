@@ -1,0 +1,36 @@
+
+plugins {
+    id 'java'
+    id 'net.neoforged.moddev' version '2.0.49-beta'
+}
+version = '1.0'
+java { toolchain.languageVersion=JavaLanguageVersion.of(21) }
+neoForge {
+  version = '21.1.268'
+  mods {
+    vorax_server_check { sourceSet sourceSets.main }
+  }
+  runs {
+    gameTestServer {
+      type = 'gameTestServer'
+      systemProperty 'neoforge.enabledGameTestNamespaces', 'vorax_server_check'
+      jvmArgument '-XX:ActiveProcessorCount=4'
+      jvmArgument '-Xmx3G'
+    }
+  }
+}
+// Keep the production artifact and the test-only connections separate.
+// The stable filename prevents old versions accumulating in this fixture.
+// A private build can coexist with earlier published artifacts.
+def selected = providers.gradleProperty('voraxJar')
+def jars = selected.isPresent() ? files(file(selected.get())) : fileTree('../../build/libs') {
+    include 'vorax-neoforge-*.jar'
+    exclude '*-sources.jar', '*-javadoc.jar'
+}
+dependencies { compileOnly jars }
+def stageVorax = tasks.register('stageVorax', Copy) {
+    from { jars.singleFile }
+    into 'run/mods'
+    rename { 'vorax-under-test.jar' }
+}
+tasks.named('runGameTestServer') { dependsOn stageVorax }

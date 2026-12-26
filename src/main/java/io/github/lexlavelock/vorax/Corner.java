@@ -5,11 +5,58 @@ import net.minecraft.core.Direction;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.phys.Vec3;
 
-/** Stand back from a return wall. The torso stays screened while the eyes clear the edge. */
+/** Keep the spine behind the return wall. Only the outside socket has to clear it. */
 record Corner(BlockPos feet, Direction forward, int side) {
     Direction openSide(){return side>0?forward.getCounterClockWise():forward.getClockWise();}
-    Vec3 eyes(Vec3 center){
-        return center.relative(openSide(),.86).relative(forward,.41).add(0,-.12,0);
+    BlockPos mouth(){return feet.relative(forward,2).relative(openSide());}
+    private static final double SOCKET_DEPTH=.74, OUTER_EYE=.16;
+    // Project the silhouette of the stone back to the plane of the eyes.
+    // Seen from the open side the near edge hides the face. Seen from
+    // behind the wall it is the far edge, including a thick return.
+    double lean(Vec3 base,Vec3 focus,boolean wrapped){
+        Vec3 center=Vec3.atBottomCenterOf(feet);
+        Direction out=openSide();
+        double dx=focus.x-center.x,dz=focus.z-center.z;
+        double across=dx*out.getStepX()+dz*out.getStepZ();
+        double along=dx*forward.getStepX()+dz*forward.getStepZ();
+        double plane=across>.5?1.5:wrapped?2.5:3.5;
+        double offsetX=center.x-base.x,offsetZ=center.z-base.z;
+        double depth=SOCKET_DEPTH-offsetX*forward.getStepX()-offsetZ*forward.getStepZ();
+        double edge=.5+offsetX*out.getStepX()+offsetZ*out.getStepZ();
+        double slope=(.5-across)/Math.max(1,along-plane);
+        // Keep the near socket visible against the edge. The pupil is
+        // another third of a block ahead of the rotating skull pivot.
+        return Math.clamp(edge+slope*(plane-depth+.33)+.138-OUTER_EYE,.23,.73);
+    }
+    Vec3 eyes(Vec3 center,double lean){
+        return center.relative(openSide(),lean+OUTER_EYE).relative(forward,SOCKET_DEPTH).add(0,-.12,0);
+    }
+    // Follow the tangent from the last sight or footfall to the corner.
+    // Keep the shoulders on the dark side and move the feet under the
+    // leading eye before committing to the opening.
+    Vec3 shadowLine(Vec3 base,Vec3 clue){
+        Vec3 center=Vec3.atBottomCenterOf(feet);
+        Direction out=openSide();
+        Vec3 target=clue.subtract(center),now=base.subtract(center);
+        double across=target.x*out.getStepX()+target.z*out.getStepZ();
+        double ahead=target.x*forward.getStepX()+target.z*forward.getStepZ();
+        double depth=now.x*forward.getStepX()+now.z*forward.getStepZ();
+        // Leave room behind the stone for the full length of the jaw.
+        double next=Math.min(.22,depth+.032);
+        double plane=across>.5?1.5:2.5;
+        double tangent=.5+(.5-across)*(plane-next)/Math.max(1,ahead-plane);
+        double offset=Math.clamp(tangent+.08,-.12,1.26);
+        return center.relative(out,offset).relative(forward,next);
+    }
+    // Steer laterally first, then roll the tangent toward the passage.
+    // The snout must clear the inside corner before the shoulders cross.
+    Vec3 turn(Vec3 base){
+        Vec3 exit=Vec3.atBottomCenterOf(mouth()),delta=exit.subtract(base);
+        Direction out=openSide();
+        double across=delta.x*out.getStepX()+delta.z*out.getStepZ();
+        double ahead=delta.x*forward.getStepX()+delta.z*forward.getStepZ();
+        double back=Math.min(ahead-.16,1.58+across);
+        return across<=.055||back<=0?exit:exit.relative(forward.getOpposite(),back);
     }
     boolean intact(Surface s){
         var wall=feet.relative(forward,2);
@@ -24,7 +71,7 @@ record Corner(BlockPos feet, Direction forward, int side) {
 
     // Called only on a change of stalking destination. The 13 x 13 neighborhood
     // uses cached block masks. Ray-check at most ten plausible edges.
-    static Corner find(Hunter h,Surface s,Vec3 anchor,BlockPos previous,int orbit,boolean uncertain){
+    static Corner find(Hunter h,Surface s,Vec3 anchor,BlockPos previous,int orbit,boolean uncertain,boolean work){
         BlockPos origin=h.blockPosition();
         Corner pick=null;
         double best=-Double.MAX_VALUE;
@@ -35,8 +82,8 @@ record Corner(BlockPos feet, Direction forward, int side) {
             BlockPos base=origin.offset(i,0,j);
             double dx=focus.x-base.getX()-.5,dz=focus.z-base.getZ()-.5;
             double distance=Math.sqrt(dx*dx+dz*dz);
-            // When already screened, an approximate clue can be three cells short.
-            if(distance<(uncertain&&r==0?10.8:12.4)||distance>20.25||previous!=null&&previous.distManhattan(base)<4)continue;
+            // Work or an approximate clue can be closer than the miner.
+            if(distance<(uncertain||work?10.8:12.4)||distance>20.25||previous!=null&&previous.distManhattan(base)<4)continue;
             Direction front=Direction.getNearest(dx,0,dz);
             BlockPos wall=base.relative(front,2);
             if(s.open(wall.above(2))&&s.open(wall.above()))continue;
@@ -54,11 +101,14 @@ record Corner(BlockPos feet, Direction forward, int side) {
                     tall&&(!s.open(outside.above(3))||!s.open(lip.above(3))||!s.open(q.relative(front).above(3))))continue;
                 if(++rays>10)return pick;
                 if(Encounter.clear(h.level(),center,focus,h))continue;
-                Vec3 eye=candidate.eyes(center);
+                boolean thin=s.open(q.relative(front,3).above(tall?2:1));
+                Vec3 eye=candidate.eyes(center,candidate.lean(center,focus,thin));
                 if(!Encounter.clear(h.level(),eye,focus,h)){
-                    // Sample a second bearing on the open side of the remembered
-                    // area. The actual eye ray still gates detection after leaning.
-                    if(!uncertain||!Encounter.clear(h.level(),eye,focus.relative(side,3),h))continue;
+                    // A coarse spawn clue can be off by three blocks. At a
+                    // known work site require a view of the block or its
+                    // immediate neighbour. Seeing an unrelated corridor past
+                    // a thick wall must not stop the investigation there.
+                    if(!(uncertain||work)||!Encounter.clear(h.level(),eye,focus.relative(side,work?1:3),h))continue;
                 }
                 double score=-r*.66-1.15*h.level().getBrightness(LightLayer.BLOCK,q)
                     -.32*Math.abs(distance-15)+(sign==orbit?.36:0);

@@ -15,17 +15,17 @@ record Pounce(Vec3 start, Vec3 end, int ticks, double lift) {
         AABB sweep=new AABB(a.x-.38,a.y,a.z-.38,a.x+.38,a.y+.82,a.z+.38)
             .expandTowards(b.subtract(a)).deflate(.0002);
         return l.hasChunkAt(BlockPos.containing(b))&&l.getWorldBorder().isWithinBounds(sweep)
-            &&l.noBlockCollision(h,sweep)&&!l.containsAnyLiquid(sweep);
+            &&l.noBlockCollision(h,sweep)&&!Wading.blocked(l,sweep);
     }
     static boolean headRoom(Hunter h,Vec3 a,Vec3 b){
         // A lunging neck needs more than the tucked travel collider.
         var sweep=new AABB(a.x-.33,a.y+.8,a.z-.33,a.x+.33,a.y+2.01,a.z+.33)
             .expandTowards(b.subtract(a));
-        return h.level().noBlockCollision(h,sweep)&&!h.level().containsAnyLiquid(sweep);
+        return h.level().noBlockCollision(h,sweep)&&!Wading.blocked(h.level(),sweep);
     }
     private static boolean overWater(Hunter h,Vec3 target){
-        // Reaching the edge of a pool should always switch to shore behavior.
-        return h.level().containsAnyLiquid(new AABB(target.x-.29,target.y-.1,target.z-.29,
+        // A shallow crossing offers a landing. A deep pool does not.
+        return Wading.blocked(h.level(),new AABB(target.x-.29,target.y-.36,target.z-.29,
             target.x+.29,target.y+.5,target.z+.29));
     }
     // Commit at takeoff and leave a clear block between the bodies.
@@ -36,7 +36,7 @@ record Pounce(Vec3 start, Vec3 end, int ticks, double lift) {
         if(run<.44||run>Hunter.STARE_RANGE-Hunter.BUFFER+.001||Math.abs(from.y-target.y)>.75)return null;
         Vec3 end=from.add(d.normalize().scale(run)).with(Direction.Axis.Y,target.y);
         AABB foot=new AABB(end.x-.33,end.y-.09,end.z-.33,end.x+.33,end.y,end.z+.33);
-        if(h.level().noBlockCollision(h,foot)||h.level().containsAnyLiquid(foot))return null;
+        if(h.level().noBlockCollision(h,foot)||Wading.blocked(h.level(),foot))return null;
         int ticks=Mth.clamp((int)Math.ceil(run/.48),6,9);
         var arc=new Pounce(from,end,ticks,.051*ticks*ticks);
         for(int i=1;i<=ticks;i++)if(!clear(h,arc.at(i-1),arc.at(i))||!headRoom(h,arc.at(i-1),arc.at(i)))return null;

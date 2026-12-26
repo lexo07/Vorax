@@ -82,7 +82,7 @@ public final class Surface {
         if(!level.isInWorldBounds(p)||!level.getWorldBorder().isWithinBounds(p)) c=BAD;
         else {
             BlockState b=loaded(p);
-            if(b==null||!b.getFluidState().isEmpty() || b.is(Blocks.FIRE)||b.is(Blocks.SOUL_FIRE)||b.is(Blocks.POWDER_SNOW)||b.is(Blocks.CACTUS)||b.is(Blocks.MAGMA_BLOCK)) c=BAD;
+            if(b==null||!Wading.allowed(level,p,b) || b.is(Blocks.FIRE)||b.is(Blocks.SOUL_FIRE)||b.is(Blocks.POWDER_SNOW)||b.is(Blocks.CACTUS)||b.is(Blocks.MAGMA_BLOCK)) c=BAD;
             else if(b.isAir()||b.getCollisionShape(level,p).isEmpty())c=0;
             else if(b.getBlock() instanceof net.minecraft.world.level.block.DoorBlock){
                 Direction d=doorLane(level,p,b);
@@ -97,7 +97,7 @@ public final class Surface {
         return c;
     }
     // The planner owns the route. Steering may only bend it across a
-    // dry, supported strip with room for the full upright collision box.
+    // supported strip with room for the full upright collision box.
     // This scratch space lives with one hunter. Cache columns within a
     // single move only, never whole chunks or results from another tick.
     static final class Sweep {
@@ -126,7 +126,7 @@ public final class Surface {
             for(int k=y;k<top;k++){
                 p.setY(k);
                 b=chunk.getBlockState(p);
-                if(!b.isAir()&&(!b.getFluidState().isEmpty()||b.is(Blocks.FIRE)||b.is(Blocks.SOUL_FIRE)||
+                if(!b.isAir()&&(!Wading.allowed(level,p,b)||b.is(Blocks.FIRE)||b.is(Blocks.SOUL_FIRE)||
                      b.is(Blocks.POWDER_SNOW)||!b.getCollisionShape(level,p).isEmpty()))return false;
             }
             cells[i]=1;
@@ -161,7 +161,8 @@ public final class Surface {
     }
     private static double tread(Level level,BlockPos below,BlockState state){
         if(state==null)return 0;
-        if(!state.getFluidState().isEmpty()||state.is(Blocks.POINTED_DRIPSTONE))return 0;
+        if(state.is(Blocks.POINTED_DRIPSTONE)||!state.getFluidState().isEmpty()&&
+            !state.getFluidState().is(net.minecraft.tags.FluidTags.WATER))return 0;
         if(state.isFaceSturdy(level,below,Direction.UP))return 1;
         var shape=state.getCollisionShape(level,below);
         if(shape.isEmpty())return 0;

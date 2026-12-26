@@ -5,7 +5,7 @@ Only the directly sourced Freesound clips are CC0 1.0, as marked on their pages.
 https://creativecommons.org/publicdomain/zero/1.0/
 Seven additional recordings via Pixabay, credited below under the Pixabay Content License.
 https://pixabay.com/service/license-summary/
-Each clip uses one recording. Edits include trimming, mono conversion, fades and gain.
+All clips except hurt0 use a single recording. Edits include trimming, mono conversion, fades and gain.
 Time ranges are in seconds. Hashes identify the original Cave Dweller recordings.
 
 scrape0.ogg   0.00 to 2.54   Schizo Cave Dweller 1.21.1 / assets/cave_dweller/sounds/cavenoise_1.ogg
@@ -17,9 +17,17 @@ https://freesound.org/people/EwanPenman11/sounds/671179/
 breath1.ogg   29.19 to 30.76   Big Demon Breathing by EwanPenman11
 https://freesound.org/people/EwanPenman11/sounds/671179/
 
-hurt0.ogg   0.177 to 0.449   Scream in pain by NachtmahrTV (CC0 1.0)
-https://freesound.org/people/NachtmahrTV/sounds/556706/
-Onset of the first cry, mono at 80% playback speed with a short fade.
+tiger, roar, growl, wild by FALL-E (CC0 1.0)
+https://freesound.org/people/FALL-E/sounds/696476/
+The uploader identifies this sound as AI-generated using Gaudio Lab's FALL-E.
+grip4.ogg       0.994 to 2.361
+hurt0.ogg      14.470 to 14.930
+
+The injury also uses 0.000 to 0.280 of Tiger roar female by eZZin (CC0 1.0)
+https://freesound.org/people/eZZin/sounds/811790/
+and 0.042 to 0.309 of the included chase_3.ogg credited below.
+Edits use fixed playback rates, EQ, light saturation and short fades.
+The CC0 dedication applies only to the two Freesound sources.
 
 grip0.ogg   0.64 to 2.85   Schizo Cave Dweller 1.21.1 / assets/cave_dweller/sounds/dweller_hurt_1.ogg
 Source SHA-256 5e0db48a31a89ee006db96e396633ef2db7faf8c318e65258ab340352c1aa854
