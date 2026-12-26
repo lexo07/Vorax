@@ -19,7 +19,12 @@ final class Acoustics {
     static boolean reaches(Hunter h,Encounter.Noise sound){
         Vec3 b=sound.point();
         double range=sound.range();
-        if(h.position().distanceToSqr(b)>range*range)return false;
+        double distance=h.position().distanceToSqr(b);
+        if(distance>range*range)return false;
+        // A local impact travels through stone. The event gives us the
+        // block, never the player's position. Beyond this radius the cave
+        // still matters, as it always does for footsteps and other sounds.
+        if(sound.edit()&&distance<=24*24)return true;
         // Probe at passage height too. An upright hunter can hear down a low tunnel.
         Vec3 a=h.position().add(0,Math.min(.65,h.getEyeHeight()),0);
         BlockHitResult hit=trace(h,a,b);

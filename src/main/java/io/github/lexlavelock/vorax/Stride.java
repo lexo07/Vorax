@@ -1,9 +1,7 @@
 package io.github.lexlavelock.vorax;
 
-import java.lang.ref.WeakReference;
 import java.util.WeakHashMap;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.resources.sounds.*;
 import net.minecraft.core.*;
 import net.minecraft.sounds.*;
 import net.minecraft.util.Mth;
@@ -28,16 +26,69 @@ final class Stride {
     private float aperture,voicePitch=1;
     private int injury,hitOnset=-200;
     private float hitPitch=1;
-    private WeakReference<SoundInstance> hitVoice;
+    private long lastHitNanos;
+    private HunterSound voice;
+    private int accent,accentOnset=-200;
+    private String accentShape="";
+    private float accentLevel;
     float mouth(float tick){
         float age=(tick-onset)*voicePitch;
         if(age<0)return 0;
         float level=envelope.isEmpty()?ease((12-age)/6):VoiceLevels.at(envelope,age);
-        return Math.max(aperture*level,.68f*VoiceLevels.at(VoiceLevels.forClip("hurt0"),(tick-hitOnset)*hitPitch));
+        float hurt=.68f*VoiceLevels.at(VoiceLevels.forClip("hurt0"),(tick-hitOnset)*hitPitch);
+        float transientLevel=accentLevel*VoiceLevels.at(accentShape,tick-accentOnset);
+        return Math.max(aperture*level,Math.max(hurt,transientLevel));
     }
-    private WeakReference<SoundInstance> voice;
     float phase,old,speed,weight,sprint,oldSprint,bound,oldBound;
-    private int pullMark;
+    private int pullMark,previousMantle=-1;
+    private boolean mantleBeats(Hunter h){
+        int age=h.mantleAge();
+        if(age<0||age>=Mantle.FINISH||h.action()!=Hunter.IDLE){previousMantle=-1;return false;}
+        if(age<previousMantle)previousMantle=-1;
+        if(previousMantle<0)java.util.Arrays.fill(contacts,null);
+        for(int i=0;i<4;i++){
+            int sign=(i&1)==0?-1:1;
+            boolean hand=i>=2;
+            int beat=Mantle.touch(i,hand?sign==h.mantleLead():sign!=h.mantleLead());
+            if(previousMantle<beat&&age>=beat&&age<beat+2){
+                Vec3 at=hand?h.mantlePalm(sign):h.mantleLip().relative(h.mantleFace(),sign!=h.mantleLead()?.508:.258)
+                    .relative(h.mantleFace().getCounterClockWise(),sign*Mantle.toeLane(sign!=h.mantleLead(),h.spread(sign)))
+                    .add(0,Hunter.PAD_LIFT,0);
+                // A rapidly departing rear foot may miss the last beat.
+                if(hand||h.position().distanceToSqr(at)<1.20)
+                    sound(h,hand?h.palmBlock(sign):h.mantleBlock(),at,hand,!hand);
+            }
+        }
+        previousMantle=age;
+        // Own both landing beats and the brace. A gait phase crossing
+        // here would double the heel sound before the first real stride.
+        return true;
+    }
+    private int settlingFoot=-1,settleAt,lastTravel=-100;
+    // A quiet stop can leave the trailing foot above the stone. Only
+    // finish an actual swing and use the material at its contact.
+    private void settle(Hunter h,boolean grounded,boolean drive,double distance){
+        if(!grounded||drive||h.phase()!=Hunter.Phase.STALK||h.grade()!=0||h.bracing()||
+            h.entry()!=0||distance>1){
+            settlingFoot=-1;lastTravel=-100;return;
+        }
+        if(distance>.012){lastTravel=h.tickCount;settlingFoot=-1;return;}
+        if(h.action()!=Hunter.LISTEN){settlingFoot=-1;return;}
+        if(settlingFoot<0&&h.tickCount-lastTravel<=5){
+            lastTravel=-100;
+            for(int foot=0;foot<2;foot++){
+                float progress=cycle(phase,foot);
+                if(progress>.61f&&progress<.94f){
+                    settlingFoot=foot;settleAt=h.tickCount+3;break;
+                }
+            }
+        }
+        if(settlingFoot>=0&&h.tickCount>=settleAt){
+            if(h.onGround()||!h.level().noBlockCollision(h,h.getBoundingBox().move(0,-.06,0)))
+                plant(h,settlingFoot,false,false);
+            settlingFoot=-1;
+        }
+    }
     static float handCycle(float phase,int i,boolean pull){
         float u=phase-(pull&&i==1?.21f:offset(i+2));
         return u-Mth.floor(u);
@@ -95,27 +146,40 @@ final class Stride {
         }
     }
     private void speak(Hunter h){
-        if(h.hurtSequence!=injury||!h.isAlive()){
+        if(!h.isAlive()||h.isSilent()){
+            if(voice!=null)voice.trailOff();
+            sequence=h.sequence;injury=h.hurtSequence;accent=h.accentSequence;
+            return;
+        }
+        if(sequence==h.sequence&&injury==h.hurtSequence&&accent==h.accentSequence)return;
+        var manager=Minecraft.getInstance().getSoundManager();
+        if(injury!=h.hurtSequence){
             injury=h.hurtSequence;
-            var manager=Minecraft.getInstance().getSoundManager();
-            var previous=hitVoice==null?null:hitVoice.get();
-            if(previous!=null)manager.stop(previous);
-            hitVoice=null;
-            if(h.isAlive()&&!h.isSilent()){
-                hitPitch=.81f+h.getRandom().nextFloat()*.23f;
+            long now=System.nanoTime();
+            if(hitOnset<0||now-lastHitNanos>=VocalTiming.hurtNanos(hitPitch)){
+                lastHitNanos=now;
+                hitPitch=VocalTiming.hurtPitch(h.getRandom().nextFloat(),hitPitch,h.tickCount-hitOnset);
                 hitOnset=h.tickCount;
-                var hit=new EntityBoundSoundInstance(Vorax.HURT.get(),SoundSource.HOSTILE,1.62f,hitPitch,h,h.getRandom().nextLong());
-                manager.play(hit);hitVoice=new WeakReference<>(hit);
+                if(voice!=null)voice.makeRoom(5);
+                manager.play(new HunterSound(h,Vorax.HURT.get(),2.75f,hitPitch,false));
             }
         }
-        if(sequence==h.sequence&&h.isAlive())return;
+        if(sequence!=h.sequence&&!VocalTiming.waitForHit(h.cue,h.tickCount-hitOnset))call(h);
+        if(accent!=h.accentSequence){
+            accent=h.accentSequence;
+            boolean cast=h.accent==Hunter.THROW;
+            if(voice!=null)voice.makeRoom(cast?10:7);
+            accentOnset=h.tickCount;
+            accentLevel=cast?.91f:.68f;
+            accentShape=VoiceLevels.forClip(cast?"cast0":"snap0");
+            manager.play(new HunterSound(h,cast?Vorax.CAST.get():Vorax.SNAP.get(),2.18f,1,false));
+        }
+    }
+    private void call(Hunter h){
         var manager=Minecraft.getInstance().getSoundManager();
-        if(voice!=null&&voice.get()!=null)manager.stop(voice.get());
-        voice=null;sequence=h.sequence;aperture=0;
-        if(!h.isAlive()||h.isSilent())return;
+        sequence=h.sequence;
+        if(voice!=null)voice.trailOff();
         SoundEvent cue=switch(h.cue){
-            case Hunter.SNATCH->Vorax.SNAP.get();
-            case Hunter.THROW->Vorax.CAST.get();
             case Hunter.INHALE->Vorax.BREATH.get();
             case Hunter.SNIFF_CUE->Vorax.SNIFF.get();
             case Hunter.ROAR_CUE->Vorax.CRY.get();
@@ -132,9 +196,9 @@ final class Stride {
         };
         if(h.cue==Hunter.SHRIEK)cries++;
         screamingAt=h.cue==Hunter.CHASE?h.tickCount:-200;
-        float vol=switch(h.cue){case Hunter.CHASE->3.25f;case Hunter.SHRIEK,Hunter.ROAR_CUE,Hunter.SCREAM,Hunter.BREACH_CUE->3f;
-            case Hunter.ANGER,Hunter.SNARL->2.55f;case Hunter.MOAN,Hunter.GROWLING,Hunter.MUTTER->2.12f;
-            case Hunter.NEARBY->.97f;default->1.62f;};
+        float vol=switch(h.cue){case Hunter.CHASE->4.1f;case Hunter.SHRIEK,Hunter.ROAR_CUE,Hunter.SCREAM,Hunter.BREACH_CUE->3.85f;
+            case Hunter.ANGER,Hunter.SNARL->3.15f;case Hunter.MOAN,Hunter.GROWLING,Hunter.MUTTER->2.50f;
+            case Hunter.NEARBY->1.32f;default->2.02f;};
         voicePitch=switch(h.cue){
             // The same isolated 4.55 s take sustains for 6.32 s on a breach.
             case Hunter.BREACH_CUE->.72f;
@@ -142,8 +206,8 @@ final class Stride {
             case Hunter.MUTTER->.87f;
             default->1f;
         };
-        var sound=new EntityBoundSoundInstance(cue,SoundSource.HOSTILE,vol,voicePitch,h,h.getRandom().nextLong());
-        manager.play(sound);voice=new WeakReference<>(sound);
+        var sound=new HunterSound(h,cue,vol,voicePitch,true);
+        manager.play(sound);voice=sound;
         // SoundManager has now selected one recording from the weighted event.
         var clip=sound.getSound();
         envelope=clip==null?"":VoiceLevels.forClip(clip.getLocation().getPath());
@@ -156,8 +220,8 @@ final class Stride {
             case Hunter.SNIFF_CUE->.32f;
             case Hunter.INHALE,Hunter.NEARBY->.43f;
             case Hunter.GROWLING,Hunter.MUTTER->.63f;
-            case Hunter.SNATCH,Hunter.GROWL->.68f;
-            case Hunter.THROW,Hunter.MOAN->.91f;
+            case Hunter.GROWL->.68f;
+            case Hunter.MOAN->.91f;
             default->1.22f;
         };
     }
@@ -202,6 +266,7 @@ final class Stride {
         if(!h.isAlive()||d>=1.1||(!grounded&&!touchdown)){
             java.util.Arrays.fill(contacts,null);return;
         }
+        if(mantleBeats(h))return;
         int down=h.entryAge();
         if(down<previousDrop)previousDrop=-1;
         if(down>=0&&d<.035&&h.action()==Hunter.IDLE){
@@ -224,12 +289,14 @@ final class Stride {
         }
         previousRim=time;
         if(!grounded||d<.002)java.util.Arrays.fill(contacts,null);
+        settle(h,grounded,drive,d);
         if(d<.002&&!touchdown)return;
         if(touchdown){
             // Forelimbs catch the weight, then the two rear feet settle.
             plant(h,(landingFrame+2)%4,true,true);return;
         }
         float length=low?(h.hands()==3?1.70f:2.61f):h.body()==Hunter.BENT?2.08f:h.body()==Hunter.LOOM?3.15f+.61f*speed:2.68f+.58f*speed;
+        if(h.side().getAxis().isHorizontal()&&h.aim()!=0)length=Mantle.STRIDE;
         if(!low&&h.body()!=Hunter.BENT)length=Mth.lerp(sprint,length,4.16f+.34f*speed);
         length=Mth.lerp(bound,length,5.12f);
         int mark=h.pullMark();
@@ -243,6 +310,11 @@ final class Stride {
                 old=current-(float)(d/(2*TunnelPull.reach(TunnelPull.low(mark))))-.0001f;
             }
             phase=current+Math.round(old-current);
+        }else if(h.side().getAxis().isHorizontal()&&h.aim()>0&&pos.y>h.yo){
+            float current=.71f+h.wallPhase(pos.y);
+            float travel=(float)((pos.y-h.yo)/Mantle.STRIDE);
+            phase=current+Math.round(old+travel-current);
+            old=phase-travel;
         }else phase+=(float)d/length;
         pullMark=mark;
         boolean driving=bound>=.54f&&pursuit;
@@ -273,6 +345,10 @@ final class Stride {
         boolean tunnel=low&&h.hands()==3&&h.side()==Direction.DOWN;
         double x=sign*(tunnel?(hand?.278:.222):hand?(crouch?.266:.59):low?.43:.245);
         double z=hand?(crouch?2.01:tunnel?2.14:low?1.69:1.19):tunnel?-2.49:h.body()==Hunter.BENT?-1.27:low?-.96:h.body()==Hunter.LOOM?.73:.53;
+        if(h.side().getAxis().isHorizontal()&&h.aim()!=0){
+            x=sign*(hand?.61:.48);
+            z=hand?1.69:-.63;
+        }
         if(hand&&h.pullMark()!=0)z=TunnelPull.front(TunnelPull.low(h.pullMark()));
         if(!hand&&sprint>0){x=Mth.lerp(sprint,x,.181*sign);z=Mth.lerp(sprint,z,.592);}
         if(hand&&h.entryAge()>=0&&h.entryAge()<Hunter.lowerTicks(h.entry())){
@@ -282,6 +358,7 @@ final class Stride {
             x=sign*(hand?.685:.288);z=hand?1.48:.37;
         }
         if(landing)z=hand?.61:-.45;
+        if(i==settlingFoot&&h.action()==Hunter.LISTEN)z=-.09+sign*.26;
         Vec3 start=world(h,q,x,.46,z),end=world(h,q,x,h.grade()!=0?-2.85:-.38,z);
         if(h.grade()!=0)start=world(h,q,x,hand?1.32:.58,z);
         var hit=ray(h,start,end);
@@ -304,7 +381,8 @@ final class Stride {
         if(h.action()==Hunter.LEAP)airSounds++;
         if(Presence.play(h,p,state,speed>.6f,landing,h.side()!=Direction.DOWN,hand)){presence++;return;}
         var material=state.getSoundType(h.level(),p,h);
-        float volume=(h.phase()==Hunter.Phase.STALK?.28f:landing?.80f:.49f)*(hand?.82f:1f);
+        boolean finalStep=settlingFoot>=0&&!hand&&h.action()==Hunter.LISTEN;
+        float volume=(finalStep?.49f:h.phase()==Hunter.Phase.STALK?.28f:landing?.80f:.49f)*(hand?.82f:1f);
         vanilla++;
         h.level().playLocalSound(at.x,at.y,at.z,material.getStepSound(),SoundSource.HOSTILE,
             volume*material.getVolume(),material.getPitch()*pitch(hand,landing),false);

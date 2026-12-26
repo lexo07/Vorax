@@ -28,15 +28,30 @@ public final class Encounter {
         int remaining,warnings,misses,outside;
         BlockPos lastMiss;
         int travelRetries;
+        long echoUntil;
         boolean fast;
         Clock(int seconds){remaining=seconds;}
+        static int delay(RandomSource random,int base,boolean repeat){
+            if(!repeat)return base+random.nextInt(base+1);
+            // Reroll once per encounter. Keep the existing two-base
+            // average without making the next warning predictable.
+            int jitter=base/2;
+            return base*2-jitter+random.nextInt(2*jitter+1);
+        }
+        // Choose once. Neither the kind nor the distance of the sound
+        // tells a caver how much time is left. Retries remain silent.
+        static int arrival(RandomSource random,boolean fast){
+            return random.nextInt(3)==0?0:fast?1+random.nextInt(7):3+random.nextInt(34);
+        }
+
     }
     record Plug(BlockState block,long expiry,UUID owner){}
     final LinkedHashMap<BlockPos,Plug> plugs=new LinkedHashMap<>();
     final Map<UUID,Clock> clocks=new HashMap<>();
     final Set<Hunter> active=new HashSet<>();
-    record Noise(Vec3 point,long time,int range,boolean digging){
-        Noise(Vec3 point,long time,int range){this(point,time,range,false);}
+    record Noise(Vec3 point,long time,int range,boolean digging,boolean placed){
+        Noise(Vec3 point,long time,int range){this(point,time,range,false,false);}
+        boolean edit(){return digging||placed;}
     }
     record Scent(Vec3 point,long time){}
     static final int MAX_PRINTS=128, WALK_RANGE=40, SPRINT_RANGE=56;
@@ -74,7 +89,7 @@ public final class Encounter {
         if(state==null||state.active.isEmpty()||!eligible(p)||
             state.active.stream().noneMatch(h->h.distanceToSqr(p)<72*72))return;
         state.recordEdit(p,e.getPos(),e.getState(),false,l.getGameTime());
-        noise(l,p,e.getPos().getCenter(),60,true);
+        noise(l,p,new Noise(e.getPos().getCenter(),l.getGameTime(),60,true,false));
     }
     static void activity(VanillaGameEvent event){
         if(!(event.getCause() instanceof ServerPlayer p)||!(event.getLevel() instanceof ServerLevel l))return;
@@ -91,16 +106,16 @@ public final class Encounter {
         noise(l,p,point,range);
     }
     private static void noise(ServerLevel l,ServerPlayer p,Vec3 point,int radius){
-        noise(l,p,point,radius,false);
+        noise(l,p,new Noise(point,l.getGameTime(),radius));
     }
-    private static void noise(ServerLevel l,ServerPlayer p,Vec3 point,int radius,boolean digging){
+    private static void noise(ServerLevel l,ServerPlayer p,Noise event){
         Encounter state=LEVELS.get(l);
         if(state==null||state.active.isEmpty()||p.isSilent()||!eligible(p))return;
         Trail t=state.trails.computeIfAbsent(p.getUUID(),k->new Trail());
-        long now=l.getGameTime();
-        Noise event=new Noise(point,now,radius,digging);
-        if(digging)t.work=event;
-        if(t.sound==null||t.sound.range()<=radius||now-t.sound.time()>5)t.sound=event;
+        // A step, a pick strike and a completed edit can share a tick.
+        // Retain the edit even if a louder, unrelated event arrives.
+        if(event.edit())t.work=event;
+        if(t.sound==null||t.sound.range()<=event.range()||event.time()-t.sound.time()>5)t.sound=event;
     }
     void sample(ServerLevel l){
         if(active.isEmpty()){trails.clear();return;}
@@ -146,7 +161,7 @@ public final class Encounter {
             if(state.active.isEmpty())return;
             if(state.active.stream().noneMatch(h->h.distanceToSqr(p)<64*64))return;
             if(eligible(p))state.recordEdit(p,e.getPos(),e.getPlacedBlock(),true,l.getGameTime());
-            noise(l,p,e.getPos().getCenter(),42);
+            noise(l,p,new Noise(e.getPos().getCenter(),l.getGameTime(),42,false,true));
             var m=state.plugs;
             if(m.size()>=512)m.remove(m.keySet().iterator().next());
             m.put(e.getPos().immutable(),new Plug(e.getPlacedBlock(),l.getGameTime()+1000,p.getUUID()));
@@ -163,17 +178,17 @@ public final class Encounter {
             if(s.crowded(p)){ctx.getSource().sendFailure(Component.literal("A hunter is already nearby or the cap is full."));return 0;}
             Clock pending=s.clocks.get(p.getUUID());
             if(pending!=null&&pending.fast){
-                ctx.getSource().sendSuccess(()->Component.literal("An omen is underway ("+pending.warnings+"/3 warnings)."),false);
+                ctx.getSource().sendSuccess(()->Component.literal("An omen is already underway."),false);
                 return 1;
             }
             var c=new Clock(1);c.fast=true;s.clocks.put(p.getUUID(),c);
-            ctx.getSource().sendSuccess(()->Component.literal("Three warnings will sound. Stay near a dry passage."+
+            ctx.getSource().sendSuccess(()->Component.literal("Stay near a passage. Listen carefully."+
                 (p.isCreative()?" Creative preview. Switch to Survival for combat.":"")),false);return 1;
           })).then(Commands.literal("status").executes(ctx->{
             var p=ctx.getSource().getPlayerOrException();var s=of(p.serverLevel());
             var c=s.clocks.get(p.getUUID());
             ctx.getSource().sendSuccess(()->Component.literal("Vorax | loaded "+s.active.size()+" | cave "+underground(p)+" | "+
-                (c==null?"no countdown":"warnings "+c.warnings+"/3, next check in "+c.remaining+"s")),false);
+                (c==null?"no countdown":(c.warnings>0?"warned":"waiting")+", next check in "+c.remaining+"s")),false);
             for(Hunter h:s.active)ctx.getSource().sendSuccess(()->Component.literal(h.report()),false);
             return 1;
           })));
@@ -226,33 +241,61 @@ public final class Encounter {
                 if(c!=null&&++c.outside>30)clocks.remove(p.getUUID());
                 continue;
             }
-            var c=clocks.computeIfAbsent(p.getUUID(),id->new Clock(Vorax.DELAY.get()+r.nextInt(Vorax.DELAY.get()+1)));
+            var c=clocks.computeIfAbsent(p.getUUID(),id->new Clock(Clock.delay(r,Vorax.DELAY.get(),false)));
             c.outside=0;
             if(crowded(p)){
                 if(c.fast)p.sendSystemMessage(Component.literal("Omen interrupted. A hunter arrived or the cap was reached."));
-                c.warnings=0;c.remaining=Math.max(c.remaining,Vorax.DELAY.get());c.fast=false;continue;
+                // A nearby arrival can interrupt several clocks at once.
+                // Avoid giving every displaced caver the same countdown.
+                int base=Vorax.DELAY.get();
+                if(c.fast||c.warnings!=0||c.remaining<base)c.remaining=Clock.delay(r,base,false);
+                c.warnings=c.misses=c.travelRetries=0;c.lastMiss=null;
+                c.fast=false;continue;
             }
             if(--c.remaining>0)continue;
-            if(c.warnings<3){
-                double a=Math.toRadians(p.getYRot()+r.nextInt(110)-55);
-                int d=14-c.warnings*4;
-                // The accelerated test clock only has four seconds per cue.
-                var warning=switch(c.warnings){
-                    case 0 -> c.fast||r.nextInt(3)==0 ? Vorax.SCRAPE : Vorax.LURKING;
-                    case 1 -> !c.fast&&r.nextBoolean() ? Vorax.WARNING : Vorax.RUMBLE;
-                    default -> r.nextBoolean() ? Vorax.RATTLE : Vorax.BREATH;
-                };
-                l.playSound(null,p.getX()+Math.sin(a)*d,p.getY()+1,p.getZ()-Math.cos(a)*d,
-                    warning.get(),SoundSource.HOSTILE,2.1f+c.warnings*.24f,1f);
-                c.warnings++;c.remaining=c.fast?4:9+r.nextInt(10);continue;
+            if(c.warnings==0){
+                // A party sharing a cave hears one warning, even if two
+                // personal clocks happen to expire in the same second.
+                boolean nearby=false;
+                for(var other:l.players()){
+                    if(other==p||other.distanceToSqr(p)>=88*88)continue;
+                    Clock pendingOther=clocks.get(other.getUUID());
+                    if(pendingOther!=null&&pendingOther.warnings>0&&pendingOther.outside==0){
+                        nearby=true;break;
+                    }
+                }
+                if(nearby&&!c.fast){c.remaining=5;continue;}
+                if(!nearby){
+                    double a=Math.toRadians(p.getYRot()+r.nextInt(161)-80);
+                    int d=7+r.nextInt(11);
+                    int take=r.nextInt(6);
+                    var warning=switch(take){
+                        case 0 -> Vorax.SCRAPE;
+                        case 1 -> Vorax.LURKING;
+                        case 2 -> Vorax.WARNING;
+                        case 3 -> Vorax.RUMBLE;
+                        case 4 -> Vorax.RATTLE;
+                        default -> Vorax.BREATH;
+                    };
+                    l.playSound(null,p.getX()+Math.sin(a)*d,p.getY()+1,p.getZ()-Math.cos(a)*d,
+                        warning.get(),SoundSource.HOSTILE,2.67f,1f);
+                    // An immediate spawn still leaves the first warning room
+                    // to finish before the hunter starts breathing or sniffing.
+                    c.echoUntil=l.getGameTime()+switch(take){
+                        case 0->52;case 1->144;case 2->160;
+                        case 3->74;case 4->57;default->33;
+                    };
+                }
+                c.warnings=1;c.remaining=Clock.arrival(r,c.fast);
+                if(c.remaining>0)continue;
             }
             if(spawn(l,p,r,(c.misses&1)!=0,c.fast)){
-                clocks.put(p.getUUID(),new Clock(Vorax.DELAY.get()*2));
+                clocks.put(p.getUUID(),new Clock(Clock.delay(r,Vorax.DELAY.get(),true)));
             }else{
                 // A current can carry a player past several disconnected
                 // pockets before reaching a real bank. Allow extra tries
                 // only as the player changes location, never every tick.
-                if(p.isInWater()&&c.travelRetries<10&&
+                if(Wading.swimming(p)&&c.travelRetries<10&&
                     (c.lastMiss==null||c.lastMiss.distSqr(p.blockPosition())>=9)){
                     c.lastMiss=p.blockPosition();
                     c.travelRetries++;
@@ -266,8 +309,8 @@ public final class Encounter {
     }
     static boolean spawn(ServerLevel l,ServerPlayer p,RandomSource r,boolean followFloor,boolean command){
         Surface map=new Surface(l);
-        // A player wading in a stream cannot be the dry graph's endpoint.
-        // Keep Vorax on land and route to the closest usable bank.
+        // Waders have a usable floor. For swimmers, find a connected
+        // route to a bank without treating the pool as solid footing.
         BlockPos origin=p.blockPosition();
         if(!map.floor(origin)){
             BlockPos dry=map.nearFloor(origin,2);
@@ -381,6 +424,9 @@ public final class Encounter {
         if(h==null)return false;
         h.moveTo(best.getX()+.5,map.footY(best),best.getZ()+.5,p.getYRot()+180,0);
         h.prepare(p);
+        var clock=of(l).clocks.get(p.getUUID());
+        if(clock!=null&&clock.echoUntil>l.getGameTime())
+            h.waitForEcho((int)(clock.echoUntil-l.getGameTime()));
         h.approach(route);
         return l.noCollision(h,h.getBoundingBox())&&l.addFreshEntity(h);
     }

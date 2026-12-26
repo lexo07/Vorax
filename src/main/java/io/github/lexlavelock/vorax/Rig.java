@@ -12,7 +12,7 @@ import static io.github.lexlavelock.vorax.Skin.*;
  */
 final class Rig {
     static final boolean VERIFY=Boolean.getBoolean("vorax.verifyGeometry");
-    static long frames,links,detached,jawHits,missing,braced;
+    static long frames,links,detached,jawHits,missing,braced,throatHits,guarded;
     final Box nape=new Box(NECK),collar=new Box(NECK);
     final Box snout=VERIFY?new Box(MUZZLE):null,hinge=VERIFY?new Box(MOUTH):null,mandible=VERIFY?new Box(JAW):null;
     boolean extended,braceNeck;
@@ -53,6 +53,9 @@ final class Rig {
     final Box hips=new Box(WAIST),chest=new Box(BODY),neck=new Box(NECK),skull=new Box(HEAD);
     // Include the full upper reach of the lower teeth in the protected volume.
     final Box jaw=new Box(JAW,new Matrix4f(),JAW.w()+.004,JAW.h()+2*TEXEL,JAW.d()+.004);
+    // Clear space directly in front of the moving throat texture.
+    // Keep the collar behind the gums even when the head looks down.
+    private final Box cavity=new Box(MOUTH,new Matrix4f(),MOUTH.w()+.035,MOUTH.h()+.022,8*TEXEL);
     final Box[] thigh={new Box(THIGH),new Box(THIGH)},shin={new Box(SHIN),new Box(SHIN)},
         foot={new Box(FOOT),new Box(FOOT)},upper={new Box(ARM),new Box(ARM)},fore,palm;
     private final Vector3f delta=new Vector3f(),cross=new Vector3f(),normal=new Vector3f();
@@ -183,22 +186,68 @@ final class Rig {
         mid.fit(c);
     }
     void core(Clearance c){join(chest,hips,c);}
+    private boolean inMouth(Box bone){
+        delta.set(bone.pose.m30()-cavity.pose.m30(),bone.pose.m31()-cavity.pose.m31(),bone.pose.m32()-cavity.pose.m32());
+        if(delta.dot(cavity.axis[2])+bone.extent(cavity.axis[2])<=-cavity.z)return false;
+        // The void between the palate and the mandible is a wedge.
+        // Material above the palate or below the jaw is outside it.
+        // Treating a closed mouth as a box pushes the neck up through
+        // the back of the skull when the hunter looks down.
+        if(abovePalate(bone)<=0||belowJaw(bone)<=0)return false;
+        return gap(cavity,bone)<-.0001f;
+    }
+    private float abovePalate(Box bone){
+        Vector3f up=skull.axis[1];
+        return bone.extent(up)-skull.y-(bone.pose.m30()-skull.pose.m30())*up.x
+            -(bone.pose.m31()-skull.pose.m31())*up.y-(bone.pose.m32()-skull.pose.m32())*up.z;
+    }
+    private float belowJaw(Box bone){
+        Vector3f up=jaw.axis[1];
+        return bone.extent(up)+(bone.pose.m30()-jaw.pose.m30())*up.x
+            +(bone.pose.m31()-jaw.pose.m31())*up.y+(bone.pose.m32()-jaw.pose.m32())*up.z;
+    }
+    private void behindThroat(Box bone,Clearance c){
+        if(!inMouth(bone))return;
+        if(VERIFY)guarded++;
+        Vector3f front=cavity.axis[2];
+        float depth=delta.dot(front)+bone.extent(front)+cavity.z;
+        // When an overhang pushes the skull back past the shoulder,
+        // the neck can be beside the mouth. Clear that side directly.
+        // Pushing all the way back would separate it from the ribs.
+        float up=abovePalate(bone),down=belowJaw(bone);
+        float lateral=normal.dot(front)<.25f?-gap:Float.MAX_VALUE;
+        if(Math.min(up,down)<Math.min(depth,lateral)+.01f){
+            if(up<=down)bone.move(skull.axis[1],up+.006f);
+            else bone.move(jaw.axis[1],-down-.006f);
+        }else if(depth>.036f+lateral)bone.move(normal,lateral+.009f);
+        else bone.move(front,-depth-.009f);
+        bone.fit(c);
+    }
+
     void throat(Clearance c){
         extended=braceNeck=false;
-        if(gap(chest,neck)<-.005f&&gap(neck,skull)<-.005f)return;
+        behindThroat(neck,c);
+        if(gap(chest,neck)<-.005f&&gap(neck,skull)<-.005f&&!inMouth(neck))return;
         bridge(chest,neck,skull,c);
         for(int i=0;i<3;i++){
             join(chest,neck,c);
-            if(gap(neck,skull)<-.002f)return;
+            behindThroat(neck,c);
+            if(gap(neck,skull)<-.002f&&gap(chest,neck)<=0&&!inMouth(neck))return;
             join(skull,neck,c);
         }
-        if(gap(neck,skull)>0){
+        behindThroat(neck,c);
+        if(gap(neck,skull)>0||inMouth(neck)){
             // Anchor inside the already cleared skull. The existing collar
             // takes up any distance back to the ribs without moving the head.
             neck.set(skull.pose);
-            neck.pose.translate(0,-.13f,-.13f);
+            // Come out behind the hinge. Looking down puts the back
+            // of the cranium *above* the neck, so use its lower edge.
+            neck.pose.translate(0,-.218f,-.202f);
             neck.fit(c);
-            if(gap(neck,skull)>0)neck.set(skull.pose);
+            if(gap(neck,skull)>-.003f||inMouth(neck)){
+                neck.pose.set(skull.pose).translate(0,-.032f,-2*TEXEL);
+                neck.axes();
+            }
         }
         if(gap(chest,neck)<=0)return;
         // A deep lunge or a hard landing exposes the base of the nape.
@@ -206,16 +255,40 @@ final class Rig {
         extended=true;
         nape.set(neck.pose);
         join(chest,nape,c);
-        if(gap(nape,neck)>0){
+        behindThroat(nape,c);
+        if(gap(nape,neck)>0||gap(chest,nape)>0){
             bridge(chest,nape,neck,c);
             join(chest,nape,c);
             join(neck,nape,c);
+            behindThroat(nape,c);
             // At maximum extension seat the base on the breastbone.
             // Slide an overlapping section out without stretching the UVs.
             if(gap(chest,nape)>0){
                 collar.set(nape.pose);
                 join(chest,collar,c);
+                behindThroat(collar,c);
                 braceNeck=true;
+            }
+        }
+        // If fitting an extreme downward look displaced the middle
+        // link, bridge to the breastbone from the head end. Spread
+        // any excess reach across two rigid overlapping pieces.
+        if(gap(nape,neck)>0||(!braceNeck?gap(chest,nape)>0:gap(chest,collar)>0||gap(collar,nape)>0)){
+            braceNeck=true;
+            for(int pass=0;pass<3;pass++){
+                join(neck,nape,c);behindThroat(nape,c);
+                bridge(chest,collar,nape,c);
+                join(chest,collar,c);join(nape,collar,c);behindThroat(collar,c);
+                if(gap(chest,collar)<=0&&gap(collar,nape)<=0&&gap(nape,neck)<=0)break;
+                join(collar,nape,c);
+            }
+            if(gap(nape,neck)>0){
+                // Take up residual play on the shorter skull link. A
+                // jaw correction can have left it entirely inside the
+                // cranium, with plenty of room to slide toward the nape.
+                saved.set(neck.pose);
+                join(nape,neck,c);
+                if(inMouth(neck)||gap(neck,skull)>0)neck.set(saved);
             }
         }
     }
@@ -254,6 +327,9 @@ final class Rig {
     // Match the hierarchy in Skin.head, including the two half rotations.
     void mouth(Matrix4f head,float angle){
         skull.set(head);
+        cavity.pose.set(head).translate(0,-3*TEXEL,-2*TEXEL).rotateX(angle*.5f)
+            .translate(0,0,(2+.49f*angle)*TEXEL+cavity.z);
+        cavity.axes();
         jaw.pose.set(head).translate(0,-3*TEXEL,-2*TEXEL).rotateX(angle)
             .translate(0,0,5.5f*TEXEL);
         jaw.axes();
@@ -280,6 +356,17 @@ final class Rig {
             }
         }
         return lift;
+    }
+    boolean liftOverLip(Matrix4f head,net.minecraft.core.Direction to){
+        Box part=chest;
+        if(gap(part,jaw)>.002f){part=hips;if(gap(part,jaw)>.002f)return true;}
+        // A single push axis in the ledge frame avoids the contact normal
+        // switching from the shoulder to the chin halfway through a lift.
+        direction.set(to.getStepX()*.86f,.51f,to.getStepZ()*.86f);
+        float amount=chinLift(part);
+        if(amount>.40f)return false;
+        head.translateLocal(amount*direction.x,amount*direction.y,amount*direction.z);
+        return true;
     }
     void liftJaw(Matrix4f head,Quaternionf upright,boolean walking){
         Box part=chest;
@@ -326,6 +413,7 @@ final class Rig {
         frames++;
         if(!drawn)missing++;
         if(!clearJaw())jawHits++;
+        if(inMouth(neck)||extended&&inMouth(nape)||braceNeck&&inMouth(collar))throatHits++;
         check(skull,snout);check(skull,hinge);check(hinge,mandible);
         check(chest,hips);
         if(extended){

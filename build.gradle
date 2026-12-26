@@ -3,7 +3,7 @@ plugins {
     id 'net.neoforged.moddev' version '2.0.49-beta'
 }
 group = 'io.github.lexlavelock'
-version = '1.1'
+version = '1.2'
 base { archivesName = 'vorax-neoforge-1.21.1' }
 java { toolchain.languageVersion = JavaLanguageVersion.of(21) }
 neoForge {
@@ -25,7 +25,7 @@ tasks.withType(AbstractArchiveTask).configureEach {
 // The live client checks are a separate mod for disposable worlds.
 sourceSets.test {
     java.srcDir 'verification'
-    java.exclude 'client/**'
+    java.exclude 'client/**', 'server/**'
     compileClasspath += sourceSets.main.compileClasspath
     runtimeClasspath += sourceSets.main.runtimeClasspath
 }
@@ -71,7 +71,7 @@ def verifyAudio = tasks.register('checkSounds') {
                     clips.add(path)
                 }
             }
-            if (bank.size() != 24 || clips.size() != 36 || bank.hurt.sounds != ['vorax:hurt0'] ||
+            if (bank.size() != 24 || clips.size() != 37 || bank.hurt.sounds != ['vorax:hurt0'] ||
                 bank.findAll { k, v -> k != 'hurt' }.any { k, v -> 'vorax:hurt0' in v.sounds }) throw new GradleException('Incomplete Vorax sound bank')
             logger.lifecycle("Checked ${bank.size()} events and ${clips.size()} sound files.")
         }
@@ -85,7 +85,21 @@ def verifyPursuit = tasks.register('checkPursuit', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'io.github.lexlavelock.vorax.PursuitCheck'
 }
-tasks.named('check') { dependsOn verifySkin, verifyGait, verifyAudio, verifyPursuit }
+def verifyVoice = tasks.register('checkVoice', JavaExec) {
+    group = 'verification'
+    description = 'Check recording durations and overlapping hunting cues.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'io.github.lexlavelock.vorax.VoiceCheck'
+}
+def verifyMantle = tasks.register('checkMantle', JavaExec) {
+    group = 'verification'
+    description = 'Check wall strokes, weight-bearing hand contacts and ledge clearance.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'io.github.lexlavelock.vorax.MantleCheck'
+}
+tasks.named('check') { dependsOn verifySkin, verifyGait, verifyAudio, verifyPursuit, verifyVoice, verifyMantle }
 
 // Produce the exact Markdown to paste into GitHub and CurseForge.
 def releaseNotes = tasks.register('releaseNotes', Exec) {

@@ -22,9 +22,45 @@ final class Clearance {
     private Quaternionf turn;
     private Vec3 sample;
     private Vec3 feet;
-    private boolean canStep,floorFrame;
+    private boolean canStep,floorFrame,mantling;
     private double fx,fz,span=2.56;
     boolean horizontal(){return floorFrame;}
+
+    // Four independent lateral clearances, in the facing frame of the
+    // actual model. A low shelf may leave the elbows room even when the
+    // hind legs are still in a shaft. Reuse the renderer collision list.
+    private final float[] lanes=new float[4];
+    private int lastSample=Integer.MIN_VALUE;
+    private double ceiling;
+    void measurePassage(int tick,boolean flat){
+        if(lastSample==tick)return;
+        lastSample=tick;ceiling=3;
+        java.util.Arrays.fill(lanes,1.4f);
+        for(AABB b:nearby){
+            double bottom=b.minY-feet.y;
+            if(b.maxY-feet.y<.055||bottom>3)continue;
+            double x=(b.maxX+b.minX)*.5-feet.x,z=(b.maxZ+b.minZ)*.5-feet.z;
+            double w=(b.maxX-b.minX)*.5,d=(b.maxZ-b.minZ)*.5;
+            double along=fx*x+fz*z,extent=Math.abs(fx)*w+Math.abs(fz)*d;
+            double end=along+extent,start=along-extent;
+            if(end< -3.04||start>2.44)continue;
+            double side=fz*x-fx*z,half=Math.abs(fz)*w+Math.abs(fx)*d;
+            if(start<1.28&&end>-.97&&Math.abs(side)-half<.36&&bottom>.68)
+                ceiling=Math.min(ceiling,bottom);
+            if(bottom>=(flat?.88:1.53))continue;
+            if(end>-.30)lane(0,side,half);
+            if(start<-.34)lane(2,side,half);
+        }
+        for(int n=0;n<4;n++)lanes[n]=Stride.ease((lanes[n]-.53f)/.79f);
+    }
+    private void lane(int offset,double middle,double radius){
+        if(middle-radius<-.16)lanes[offset]=Math.min(lanes[offset],(float)(-middle-radius));
+        if(middle+radius>.16)lanes[offset+1]=Math.min(lanes[offset+1],(float)(middle-radius));
+    }
+    float room(int lane){return lanes[lane];}
+    float headSpace(boolean flat){
+        return (float)Math.clamp(ceiling-(flat?1.02:2.02),0,flat?.63:.76);
+    }
     // Highest walkable top below the sample. Negative heights are vital:
     // the entity begins climbing before its rear feet have left the lower tread.
     private double support(double x,double z,double high){
@@ -105,6 +141,15 @@ final class Clearance {
     // The front of a stair ends at its tread. Try the actual footprint of
     // the reaching part before accepting the conservative wall constraint.
     private double tread(double a,double b,double c,double d,double e,double f){
+        // While turning over a rim, a wrist and a toe can be in two
+        // different half-spaces. Accept the exact clear box on either
+        // side. Never apply the floor's local Y correction to a tilted rig.
+        if(mantling&&!floorFrame&&b>=-3.2&&a>=-span&&c>=-span&&d<=span&&f<=span&&e<=4.36){
+            if(a>=left&&d<=right&&c>=back&&f<=front&&b>=bottom&&e<=top)return 0;
+            for(AABB box:nearby)
+                if(box.intersects(a+feet.x,b+feet.y,c+feet.z,d+feet.x,e+feet.y,f+feet.z))return Double.NaN;
+            return 0;
+        }
         if(!floorFrame||b< -3.2||a< -span||c< -span||d>span||f>span||
                 (a>=left&&d<=right&&c>=back&&f<=front&&b>=bottom&&e<=top))return Double.NaN;
         double lift=0;
@@ -196,7 +241,19 @@ final class Clearance {
     // for every bone. Resolve the visual root first, never the server entity.
     private Vec3 escape(Hunter h,Vec3 pos,AABB wall){
         Vec3 target=new Vec3(h.lerpTargetX(),h.lerpTargetY(),h.lerpTargetZ());
-        AABB body=h.getDimensions(h.getPose()).makeBoundingBox(pos).deflate(.001);
+        // A late wall packet can also defer the wider upright pose.
+        // Reserve its shoulder width while finding the free face, but
+        // keep the current height until the ceiling actually clears.
+        var size=h.getDimensions(h.getPose());
+        double spare=Math.max(0,h.pendingWidth()-size.width())*.5;
+        AABB body=size.makeBoundingBox(pos).deflate(.001);
+        if(spare>0){
+            Vec3 room=escape(h,pos,wall,target,body.inflate(spare,0,spare));
+            if(room!=pos)return room;
+        }
+        return escape(h,pos,wall,target,body);
+    }
+    private Vec3 escape(Hunter h,Vec3 pos,AABB wall,Vec3 target,AABB body){
         Vec3 delta=target.subtract(pos);
         if(delta.lengthSqr()<=36&&h.level().noBlockCollision(h,body.move(delta)))return target;
 
@@ -221,7 +278,7 @@ final class Clearance {
         return prepare(h,pos,rotation,true);
     }
     private Vec3 prepare(Hunter h,Vec3 pos,Quaternionf rotation,boolean correct){
-        turn=rotation;feet=pos;
+        turn=rotation;feet=pos;mantling=h.mantleAge()>=0;
         temp.set(0,1,0).rotate(turn);
         floorFrame=h.side()==net.minecraft.core.Direction.DOWN&&temp.y>.9999f;
         temp.set(0,0,1).rotate(turn);

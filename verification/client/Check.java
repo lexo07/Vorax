@@ -52,7 +52,7 @@ public final class Check {
  static int lowSteps;
  static volatile String shot;
  static volatile int stage;
- static int age,wait,passed,failed;
+ static int age,wait,passed,failed,snapStart;
  static Hunter h;
  static ServerPlayer p;static ServerLevel l;
  static List<String> log=new ArrayList<>();
@@ -84,7 +84,7 @@ public final class Check {
         mc.player.turn((++pushes&1)==0?180:-143,(pushes&1)==0?-126:147);
     }
  }
- static boolean down,unforced;
+ static boolean outward,unforced;
  static int rampFrames,stopped,flights;
  static boolean sprung,grounded,coiled;
  static volatile boolean pfChecked,pfOff;
@@ -95,12 +95,17 @@ public final class Check {
  public Check(){
     System.setProperty("vorax.verifyGeometry","true");
     var bus=NeoForge.EVENT_BUS;
+    if(Boolean.getBoolean("vorax.stealthTrial"))bus.addListener(
+        net.neoforged.bus.api.EventPriority.HIGHEST,StealthChecks::veto);
+    if(Boolean.getBoolean("vorax.cornerTrial"))bus.addListener(
+        net.neoforged.bus.api.EventPriority.HIGHEST,CornerChecks::veto);
     bus.addListener(this::fov);bus.addListener(this::resist);bus.addListener(this::sounds);bus.addListener(this::client);bus.addListener(this::server);bus.addListener(this::render);bus.addListener(this::impact);
  }
  void impact(net.neoforged.neoforge.event.entity.living.LivingDamageEvent.Post event){
     if(event.getEntity()!=p||event.getSource().getEntity()!=h)return;
     if(stage==21||stage==32||stage==33||Boolean.getBoolean("vorax.encounterTrial")||
-        Boolean.getBoolean("vorax.duelTrial")||Boolean.getBoolean("vorax.playTrial")){landed++;loss+=event.getNewDamage();return;}
+        Boolean.getBoolean("vorax.duelTrial")||Boolean.getBoolean("vorax.playTrial")||
+        Boolean.getBoolean("vorax.perceptionTrial")||Boolean.getBoolean("vorax.stealthTrial")){landed++;loss+=event.getNewDamage();return;}
     if(stage<7||stage>8)return;
     note("Impact event stage "+stage+" damage "+event.getNewDamage()+" original "+event.getOriginalDamage());
     if(stage==7){wallTick=age;wallDamage+=event.getNewDamage();wallHits++;}else {groundDamage+=event.getNewDamage();groundHits++;}
@@ -134,6 +139,7 @@ public final class Check {
  static volatile int breaths;
  void sounds(net.neoforged.neoforge.client.event.sound.PlaySoundEvent e){
     var s=e.getSound();
+    if(stage==400&&s!=null&&s.getLocation().getNamespace().equals("vorax"))WatchChecks.heard(s.getLocation().getPath());
     if(stage==12&&s!=null&&s.getLocation().toString().equals("vorax:sniff"))breaths++;
  }
  void client(ClientTickEvent.Post ev){
@@ -156,6 +162,8 @@ public final class Check {
             }
         }
         mc.options.pauseOnLostFocus=false;mc.options.hideGui=true;
+        if(Boolean.getBoolean("vorax.perceptionTrial"))mc.options.keyShift.setDown(stage>=300&&stage<=302);
+        if(Boolean.getBoolean("vorax.stealthTrial"))StealthChecks.keys();
         if(Boolean.getBoolean("vorax.playTrial")){
             mc.options.keyUp.setDown(EncounterChecks.walk);
             mc.options.keySprint.setDown(EncounterChecks.walk&&stage==111);
@@ -307,6 +315,8 @@ public final class Check {
         var state=((Map)field(renderer,"states")).get(actor);
         Vec3 visual=(Vec3)field(state,"pos");
         if((visual.z<=-5.48||visual.z>=-3.52)&&actor.getZ()>-5&&actor.getZ()< -4)rescued++;
+        else if(k%8==0)note("Blocked "+k+" at "+actor.position()+" lerp "+actor.lerpTargetZ()+" rendered "+visual+
+            " size "+actor.getDimensions(actor.getPose())+" overlaps "+field(Class.forName("io.github.lexlavelock.vorax.Clearance"),"overlaps"));
         serial++;
     }
     check(rescued==64&&(long)field(Class.forName("io.github.lexlavelock.vorax.Clearance"),"overlaps")==clips,"late retreat wall, clear whole body "+rescued+"/64");
@@ -353,16 +363,18 @@ public final class Check {
         note("Head "+20*samples+" fps, peak deg/tick "+peak+", peak blocks/tick "+peakDelta+", settled error "+err+", stride rotation "+travel+", pitch range "+(pitchMax-pitchMin));
         check(peak<19&&peakDelta<.29&&err<3&&travel>3&&pitchMax-pitchMin>.012,"smooth tracking and moving gaze at "+20*samples+" fps");
     }
+    check((long)field(rig,"throatHits")==0,"open mouth clear of neck geometry through all yaw and gaze samples");
     check((long)field(rig,"frames")==serial+1000&&(long)field(rig,"detached")==0&&(long)field(rig,"missing")==0&&(long)field(rig,"jawHits")==0,"head motion geometry 1000 additional samples");
     armTravel(stack,sink,rig);
     strikeTravel(stack,sink,rig);
+    check((long)field(rig,"throatHits")==0,"throat clearance through strikes and arm swings");
     finish(null);
  }
  static void strikeTravel(PoseStack stack,Sink sink,Class<?> rig)throws Exception{
     Class<?> bounds=Class.forName("io.github.lexlavelock.vorax.Clearance");
     int samples=0;
     long start=(long)field(bounds,"overlaps");
-    for(int move:new int[]{Hunter.HAMMER,Hunter.REEL,Hunter.MAUL}){
+    for(int move:new int[]{Hunter.SWIPE,Hunter.RAKE,Hunter.REEL,Hunter.MAUL}){
         int draw=(int)call(Hunter.class,"windup",move),recover=(int)call(Hunter.class,"recovery",move);
         for(int body:new int[]{Hunter.LOOM,Hunter.TALL})for(int side:new int[]{-1,1})for(float yaw:new float[]{-157,-50,0,36,110,180}){
             var actor=Vorax.TYPE.get().create(mc.level);
@@ -378,6 +390,17 @@ public final class Check {
                 data(actor,"STRIKE_TICK",(int)mc.level.getGameTime()+draw-t);
                 for(int k=0;k<2;k++){
                     renderer.render(actor,yaw,k*.5f,stack,key->sink,0xf000f0);
+                    if(k==0&&(move==Hunter.SWIPE||move==Hunter.RAKE)&&
+                       (t==draw||t==draw-(move==Hunter.SWIPE?3:4)||t==draw+2)){
+                        Object pose=((Map)field(renderer,"states")).get(actor);
+                        Vec3[] palms=(Vec3[])field(pose,"palms");
+                        Vec3 claw=palms[side>0?1:0],free=palms[side>0?0:1];
+                        if(yaw==0)note("Claw "+move+" posture "+body+" arm "+side+" tick "+(t-draw)+" hand "+claw+" free "+free);
+                        boolean aligned=t<draw?claw.x*side>.78:t>draw?claw.x*side<.12:
+                            Math.abs(claw.x)<.46&&claw.z>1.46&&claw.z>free.z+.68&&claw.y>.8&&claw.y<2.02;
+                        if(!aligned)throw new AssertionError("claw trajectory "+move+" "+body+" "+side+" "+yaw+
+                            " tick "+(t-draw)+" hand "+claw+" free "+free);
+                    }
                     samples++;
                 }
             }
@@ -672,7 +695,7 @@ public final class Check {
             spawn(-11,Hunter.Phase.HUNT);field(h,"attackAt",999);field(h,"nextBound",999);field(h,"nextLeap",999);
         }
         // Invalidate the middle of a cached straight path without moving the target.
-        if(age==18)fill(-2,-1,-3,2,-1,3,Blocks.WATER);
+        if(age==18)fill(-2,-2,-3,2,-1,3,Blocks.WATER);
         if(h!=null){
             if(l.containsAnyLiquid(h.getBoundingBox())||!l.getFluidState(h.blockPosition().below()).isEmpty())wetSteps++;
             detoured|=(h.getX()< -2||h.getX()>=3)&&Math.abs(h.getZ())<2;
@@ -734,12 +757,13 @@ public final class Check {
                     looks++;
                 }
                 prevYaw=yaw;prevPitch=pitch;
-                if(age>16&&age<43)looking=true;
-                if(age>=43)looking=false;
+                if(age>16&&age<35)looking=true;
+                if(age>=35)looking=false;
             }
             var skin=mc.getEntityRenderDispatcher().getRenderer(hunter);
             var pose=((Map)field(skin,"states")).get(hunter);
-            if(Boolean.getBoolean("vorax.caveTrial")||limbTest||slideTest||stage==3||(stage==15||stage==16||stage==21)&&hunter.action()==Hunter.LEAP){
+            if(Boolean.getBoolean("vorax.cornerTrial")&&pose!=null)CornerChecks.frame(hunter,pose);
+            if(Boolean.getBoolean("vorax.caveTrial")||limbTest||slideTest||stage>=404&&stage<=407||stage==3||(stage==15||stage==16||stage==21)&&hunter.action()==Hunter.LEAP){
                 // EntityCulling can skip the far end of the corridor and
                 // a spring that starts off camera. Never compare a cached frame to a
                 // new server position. Exercise the renderer into a sink.
@@ -751,6 +775,9 @@ public final class Check {
                 }
             }
             if(pose!=null){
+                if(stage>=404&&stage<=407)WatchChecks.frame(hunter,pose);
+                if(stage==102&&hunter.action()==Hunter.MAUL&&Boolean.getBoolean("vorax.encounterTrial"))
+                    EncounterChecks.measureBite(pose);
                 if(Boolean.getBoolean("vorax.caveTrial"))recordHead(hunter,pose);
                 if(limbTest||slideTest)recordPads(hunter,pose);
                 var pads=(org.joml.Matrix4f[])field(pose,"pad");
@@ -775,7 +802,7 @@ public final class Check {
                         }
                     }
                 }
-                if(stage==34&&age>=37&&age<=46&&hunter.action()==Hunter.HOLD){
+                if(stage==34&&age>=29&&age<=36&&hunter.action()==Hunter.HOLD){
                     Vec3 at=(Vec3)field(pose,"pos");
                     Vec3[] wanted=(Vec3[])field(pose,"heldPalm");
                     if(wanted[0]!=null&&wanted[1]!=null){
@@ -869,11 +896,11 @@ public final class Check {
     for(long seed=1;seed<1000;seed++){
         var rng=net.minecraft.util.RandomSource.create(seed);
         rng.nextInt(100);
-        if(rng.nextInt(5)==variant){
+        if(rng.nextInt(4)==variant){
             h.getRandom().setSeed(seed);
             call(h,"attack");
             String actual=String.valueOf(field(field(h,"choice"),"style"));
-            String expected=new String[]{"WALL","SLAM","ARC","LEFT","RIGHT"}[variant];
+            String expected=new String[]{"WALL","ARC","LEFT","RIGHT"}[variant];
             check(h.action()==Hunter.HOLD&&expected.equals(actual),"space permits "+expected+" selected "+actual);
             field(h,"attackAt",9999);return;
         }
@@ -900,7 +927,7 @@ public final class Check {
             entries+=sound.getWeight();
         }
     }
-    check(Boolean.getBoolean("vorax.baseline")?events==23&&entries==35:events==24&&entries==36,
+    check(Boolean.getBoolean("vorax.baseline")?events==23&&entries==35:events==24&&entries==37,
         events+" in-game audio events resolve "+entries+" sound entries");
  }
  // An alternate run with an unmodified HnS meter on the networked local player.
@@ -987,7 +1014,7 @@ public final class Check {
             p.setShiftKeyDown(false);p.setPose(net.minecraft.world.entity.Pose.STANDING);
             fill(-5,0,-1,5,4,1,Blocks.STONE);
             check(!(boolean)call(h,"see",p),"no sight through rock");
-            var noise=Class.forName("io.github.lexlavelock.vorax.Encounter$Noise").getDeclaredConstructors()[0];
+            var noise=Class.forName("io.github.lexlavelock.vorax.Encounter$Noise").getDeclaredConstructor(Vec3.class,long.class,int.class);
             noise.setAccessible(true);
             var sound=noise.newInstance(new Vec3(.5,Y+.4,3.5),l.getGameTime(),48);
             check(!(boolean)call(h,"audible",sound),"no direct sound across sealed rock");
@@ -1213,20 +1240,34 @@ public final class Check {
             check(h.isRemoved(),"unseen natural retreat cleans up after grace");
             clear();teleport(.5,9.5,180,0);
             h=Vorax.TYPE.get().create(l);h.moveTo(.5,Y,-7.5,0,0);l.addFreshEntity(h);
-            field(h,"nextScan",999);
+            // Detection is sampled manually. An idle patrol would cross
+            // the 32-block threshold in the middle of the long-range test.
+            h.setNoAi(true);
         }
-        // Reproduce the seventeen-block cave sightline with the suspicion
-        // meter held at zero, using the same 8-tick cadence as the scan.
-        if(age==130||age==144||age==152||age==160||age==168){
+        // At zero suspicion, a standing target inside 32 blocks is obvious
+        // on the first clear view. A distant silhouette needs a second scan.
+        if(age==130){
+            check(!(boolean)call(h,"recognizes",p,0d),"stone hides a standing player at 17 blocks");
+            fill(-5,0,0,5,4,0,Blocks.AIR);
+            check((boolean)call(h,"recognizes",p,0d),"immediate recognition in the open at 17 blocks");
+            fill(-5,0,0,5,4,0,Blocks.STONE);
+            teleport(.5,18.5,180,0);h.moveTo(.5,Y,-17.5,0,0);
+        }
+        if(age==136||age==144||age==152||age==160||age==168){
             if(age==144)fill(-5,0,0,5,4,0,Blocks.AIR);
             check((boolean)call(h,"recognizes",p,0d)==(age>=152),
-                "sustained exposure after cover at 17 blocks, sample "+age);
+                "sustained exposure after cover at 36 blocks, sample "+age);
         }
-        if(age==187){
+        // Interrupt while the previous exposure would still count.
+        if(age==171){
+            check(Math.abs(h.distanceTo(p)-36)<.1,"exposure check stays at 36 blocks");
             fill(-5,0,0,5,4,0,Blocks.STONE);
             check(!(boolean)call(h,"recognizes",p,0d),"stone immediately conceals the target");
             fill(-5,0,0,5,4,0,Blocks.AIR);
             check(!(boolean)call(h,"recognizes",p,0d),"a new glimpse cannot reuse exposure through stone");
+        }
+        if(age==179)check((boolean)call(h,"recognizes",p,0d),"clear second view restores recognition");
+        if(age==187){
             clear();teleport(.5,9.5,0,0);spawn(-5,Hunter.Phase.STALK);
             field(h,"nextChoice",999);field(h,"nextCover",999);field(h,"nextSense",999);
             field(h,"watchFor",360);field(h,"observing",335);
@@ -1243,8 +1284,10 @@ public final class Check {
         if(age>=249&&chargeAt==0&&h.phase()==Hunter.Phase.ROAR){
             chargeAt=age;
             check(age>=289,"the quarry must leave its back exposed long enough after cover");
-            int until=(int)field(h,"shoutingUntil");
-            check(until>h.tickCount+50,"opening scream has time to finish");
+            Object voice=field(h,"calls");
+            int until=(int)field(voice,"end");
+            check(until>h.tickCount+50&&(int)field(voice,"priority")>=3&&
+                (int)field(h,"voiceBusy")>=until,"opening scream has time to finish");
             check(!(boolean)call(h,"hasRunway",2.4d)&&(boolean)call(h,"hasRunway",12d),
                 "repeat screams wait for pursuit distance outside melee");
             clear();teleport(.5,9.5,180,0);
@@ -1359,6 +1402,10 @@ public final class Check {
     if(!ready||done||e.getServer().getPlayerList().getPlayers().isEmpty())return;
     try{
     p=e.getServer().getPlayerList().getPlayers().getFirst();l=p.serverLevel();
+    // A new server player gets 60 ticks of spawn protection. A short
+    // counter or tunnel bite can otherwise land during that grace period.
+    if(stage==0&&p.tickCount<65&&(Boolean.getBoolean("vorax.playTrial")||
+        Boolean.getBoolean("vorax.strikeTrial")||Boolean.getBoolean("vorax.duelTrial")))return;
     if(stage==0&&age==0){
         checkRegistries();
         if(Boolean.getBoolean("vorax.registryTrial")){finish(null);return;}
@@ -1371,6 +1418,10 @@ public final class Check {
     if(Boolean.getBoolean("vorax.encounterTrial")){EncounterChecks.tick();return;}
     if(Boolean.getBoolean("vorax.duelTrial")){EncounterChecks.duel();return;}
     if(Boolean.getBoolean("vorax.playTrial")){EncounterChecks.play();return;}
+    if(Boolean.getBoolean("vorax.watchTrial")){WatchChecks.tick();return;}
+    if(Boolean.getBoolean("vorax.perceptionTrial")){PerceptionChecks.tick();return;}
+    if(Boolean.getBoolean("vorax.stealthTrial")){StealthChecks.tick();return;}
+    if(Boolean.getBoolean("vorax.cornerTrial")){CornerChecks.tick();return;}
     // The patient stalk in pursuitTrial cannot open before tick 289.
     int timeout=stage==0&&Boolean.getBoolean("vorax.pursuitTrial")?420:
         stage==4||stage==0&&Boolean.getBoolean("vorax.caveTrial")?365:265;
@@ -1392,6 +1443,7 @@ public final class Check {
     if(Boolean.getBoolean("vorax.pursuitTrial")&&stage<13){pursuitTrial();return;}
     if(unforced||Boolean.getBoolean("vorax.fieldTrial")){fieldTrial();return;}
     if(Boolean.getBoolean("vorax.boundTrial")&&stage==0){stage=36;hall();}
+    if(Boolean.getBoolean("vorax.strikeTrial")&&stage==0){stage=27;age=1;hall();armor(true);}
     if(Boolean.getBoolean("vorax.combatTrial")&&stage==0){stage=32;hall();}
     if(Boolean.getBoolean("vorax.feedTrial")&&stage==0){stage=30;hall();}
     if(Boolean.getBoolean("vorax.wrapTrial")&&stage==0){stage=13;hall();}
@@ -1414,11 +1466,10 @@ public final class Check {
             e.getServer().getCommands().performPrefixedCommand(p.createCommandSourceStack().withPermission(4),"vorax omen");
             Map clocks=(Map)field(encounter,"clocks");Object c=clocks.get(p.getUUID());
             if(c==null)throw new IllegalStateException("omen failed at "+p.position());
-            for(int n=1;n<=3;n++){
-                field(c,"remaining",1);call(encounter,"advance",l);
-                check((int)field(c,"warnings")==n&&((Set)field(encounter,"active")).isEmpty(),"warning "+n+" before spawn");
-            }
-            for(int i=0;i<8&&((Set)field(encounter,"active")).isEmpty();i++){field(c,"remaining",1);call(encounter,"advance",l);}
+            call(encounter,"advance",l);
+            check((int)field(c,"warnings")==1,"one warning, including a same-tick arrival");
+            for(int i=0;i<16&&((Set)field(encounter,"active")).isEmpty();i++)call(encounter,"advance",l);
+            check((int)field(c,"warnings")==1,"no repeated warning during delay or placement retries");
             Set active=(Set)field(encounter,"active");
             check(active.size()==1,"one dark connected spawn");
             if(!active.isEmpty())h=(Hunter)active.iterator().next();
@@ -1434,7 +1485,9 @@ public final class Check {
         if(age==17)shot="profile";
         if(age==18){teleport(.5,4.32,180,-7);}
         if(age==25)shot="watch";
-        if(age==28){h.setNoAi(false);call(h,"stage",Hunter.Phase.ROAR);check(h.action()==Hunter.ROARING,"roar animation triggered");}
+        // The pose trial has no armour. Give the player enough distance
+        // to observe the roar and transition before the next fixture.
+        if(age==28){teleport(.5,13.5,180,0);h.setNoAi(false);call(h,"stage",Hunter.Phase.ROAR);check(h.action()==Hunter.ROARING,"roar animation triggered");}
         if(age==41)shot="roar";
         if(age==51){
             check(h.phase()==Hunter.Phase.HUNT,"roar to hunt");
@@ -1527,7 +1580,11 @@ public final class Check {
                 "crossed the far lip after the last break, removed "+removedAt+" crossing "+age+" z "+h.getZ());
             if(loud){
                 check((int)field(h,"breachCries")==1&&h.action()==Hunter.ROARING&&h.gazeId()==p.getId(),"loud breach faces the player");
-                check((int)field(h,"blockedUntil")-h.tickCount>=63&&(int)field(h,"breachVoiceUntil")-h.tickCount>=126,"extended breach posture and six second voice reservation");
+                Object voice=field(h,"calls");
+                check((int)field(h,"blockedUntil")-h.tickCount>=63&&
+                    field(voice,"previous").equals(field(Hunter.class,"BREACH_CUE"))&&
+                    (int)field(voice,"end")-h.tickCount>=126&&(int)field(h,"voiceBusy")>=(int)field(voice,"end"),
+                    "extended breach posture and six second voice reservation");
             }else check((int)field(h,"breachCries")==0&&h.action()!=Hunter.ROARING,"quiet breach keeps moving");
             check((int)field(h,"frustrations")== (loud?1:0),"one decision across consecutive plugs");
             Class<?> fx=Class.forName("io.github.lexlavelock.vorax.Tremor");
@@ -1539,7 +1596,7 @@ public final class Check {
             check(first>0&&second-first==21&&third-second==21&&fourth-third==21,"four hits at "+first+", "+second+", "+third+", "+fourth);
             check(l.getBlockState(at(0,0,1)).isAir(),"second barricade requires new strikes");
             clear();fill(-1,0,-10,1,3,6,Blocks.AIR);
-            teleport(.5,.5,180,5);fill(-2,-2,-2,2,-2,2,Blocks.STONE);fill(-2,-1,-2,2,-1,2,Blocks.WATER);next();
+            teleport(.5,.5,180,5);fill(-2,-3,-2,2,-3,2,Blocks.STONE);fill(-2,-2,-2,2,-1,2,Blocks.WATER);next();
         }break;
     }
     case 5:{
@@ -1550,7 +1607,7 @@ public final class Check {
             if(age%22==0)watch();
             if(age>100||h.phase()==Hunter.Phase.FLEE){
                 check(bank&&!wet&&far>1,"tracked dry shore, lateral motion "+far);check(h.phase()==Hunter.Phase.FLEE,"angry water timeout");
-                clear();fill(-2,-1,-2,2,-1,2,Blocks.DEEPSLATE);teleport(.5,6.5,180,-15);
+                clear();fill(-2,-2,-2,2,-1,2,Blocks.DEEPSLATE);teleport(.5,6.5,180,-15);
                 fill(-2,0,-7,-2,4,4,Blocks.STONE);next();
             }
         }break;
@@ -1609,13 +1666,13 @@ public final class Check {
         }
         if(age<157)break;
         if(age==162)exerciseCast(1);
-        if(age==198)check(p.getY()>Y+.85&&h.action()==Hunter.HOLD,"slam holds the player above the floor");
+        if(age==184)check(p.getY()>Y+.75&&h.action()==Hunter.HOLD,"lift before throwing away");
         if(h.action()==Hunter.RELEASE){
             var map=(Map)field(Class.forName("io.github.lexlavelock.vorax.Impact"),"flying");
             Object flight=map.get(p.getUUID());
             if(flight!=null){
                 var vel=(Vec3)field(flight,"velocity");
-                if(vel.y<-.9&&vel.horizontalDistanceSqr()<.001)down=true;
+                if(vel.y>=0&&vel.horizontalDistanceSqr()>.3)outward=true;
             }
         }
         if(age%5==0)note("Ground t="+age+" player "+p.position()+" HP "+p.getHealth()+" action "+h.action()+" "+h.report());
@@ -1633,8 +1690,8 @@ public final class Check {
             l.setBlock(q,Blocks.AIR.defaultBlockState(),18);
         }
         if(age==223){
-            check(down,"verified downward launch with no wall in reach");
-            check(groundHits==1&&groundDamage==wallDamage,"ground slam uses same damage as wall impact");
+            check(outward,"outward launch with no wall in reach");
+            check(groundHits==1&&groundDamage==wallDamage,"arc landing uses same damage as wall impact");
             clear();teleport(.5,6.5,180,0);p.setHealth(20);p.invulnerableTime=0;
             spawn(-4,Hunter.Phase.HUNT);next();
         }break;
@@ -1652,7 +1709,7 @@ public final class Check {
         if(age>=64){
             check(h.isRemoved(),"angry retreat ends encounter");clear();
             fill(-5,0,1,5,4,1,Blocks.AIR);teleport(.5,.5,180,0);
-            fill(-2,-1,-2,2,-1,2,Blocks.WATER);next();
+            fill(-2,-2,-2,2,-1,2,Blocks.WATER);next();
         }break;
     }
     case 10:{
@@ -1664,7 +1721,7 @@ public final class Check {
         if(age>=17&&age%10==0)watch();
         if(age==124){
             check(h.phase()==Hunter.Phase.FLEE,"lost sight at shore triggers early exit");
-            clear();fill(-5,0,-2,5,4,-2,Blocks.AIR);fill(-2,-1,-2,2,-1,2,Blocks.WATER);next();
+            clear();fill(-5,0,-2,5,4,-2,Blocks.AIR);fill(-2,-2,-2,2,-1,2,Blocks.WATER);next();
         }break;
     }
     case 11:{
@@ -1672,7 +1729,7 @@ public final class Check {
         if(age==11)teleport(.5,5.5,180,0);
         if(age==20){
             check(h.phase()==Hunter.Phase.HUNT,"resumes hunt on dry land");clear();
-            fill(-2,-1,-2,2,-1,2,Blocks.DEEPSLATE);
+            fill(-2,-2,-2,2,-1,2,Blocks.DEEPSLATE);
             fill(6,0,1,6,4,10,Blocks.DEEPSLATE);fill(-6,0,1,-6,4,10,Blocks.DEEPSLATE);
             fill(3,0,2,3,0,2,Blocks.TORCH);fill(-3,0,3,-3,0,3,Blocks.TORCH);
             // An observer staring straight at the eyes would demand a
@@ -1779,7 +1836,7 @@ public final class Check {
     }
     case 18:{
         if(age==1){
-            fill(-4,0,-10,4,4,10,Blocks.AIR);fill(-2,-1,2,2,-1,6,Blocks.WATER);
+            fill(-4,0,-10,4,4,10,Blocks.AIR);fill(-2,-2,2,2,-1,6,Blocks.WATER);
             teleport(.5,4.5,180,-22);
         }
         if(age==8){
@@ -1842,18 +1899,19 @@ public final class Check {
             spawn(0,Hunter.Phase.STALK);field(h,"watchFor",420);field(h,"nextSense",999);
             before=h.position();
         }
-        if(age>=6){meter(p,100);if(h.distanceTo(p)<11.5)throw new AssertionError("stalk radius violated");}
+        if(age>=6){meter(p,100);if(age<55&&h.distanceTo(p)<11.5)throw new AssertionError("stalk radius violated");}
         if(age==15)check(h.phase()==Hunter.Phase.STALK,"fleeting eye contact is not a challenge");
         if(age==36){
             check(h.phase()==Hunter.Phase.STANDOFF&&h.getTarget()==null&&h.gazeId()==p.getId(),"sustained mutual gaze starts a noncombat standoff");
             first=(int)field(h,"watchFor")-(int)field(h,"observing");shot="standoff";
         }
         if(age==55){
+            field(h,"rushOnBreak",false);
             check(h.position().distanceTo(before)<.15&&h.searches==0,"holding eye contact plants the feet without replanning");shot="cant";
             teleport(.5,18.5,0,2);
         }
         if(age==79){
-            check(h.phase()==Hunter.Phase.STALK&&h.position().distanceTo(before)>1.45&&h.distanceTo(p)<18&&h.distanceTo(p)>=11.5&&h.getTarget()==null,"looking away lets it physically close distance, gap "+h.distanceTo(p));
+            check(h.phase()==Hunter.Phase.STANDOFF&&h.position().distanceTo(before)>5&&h.distanceTo(p)<12&&h.getTarget()==null,"looking away lets it physically close distance, gap "+h.distanceTo(p));
             int remaining=(int)field(h,"watchFor")-(int)field(h,"observing");
             check(remaining>0&&remaining<=first&&first<420,"stare preserves only unspent stalking time");
             Vec3 r=h.getEyePosition().subtract(p.getEyePosition());
@@ -1861,7 +1919,7 @@ public final class Check {
         }
         if(age==83)before=h.position();
         if(age==92){
-            check(before.distanceTo(h.position())<.1&&h.phase()==Hunter.Phase.STALK,"looking back halts the creep without another instant stare");
+            check(before.distanceTo(h.position())<.1&&h.phase()==Hunter.Phase.STANDOFF,"looking back halts the approach without resetting the encounter");
             shot="caught";
         }
         if(age==96){clear();teleport(.5,14.5,180,-7);next();}
@@ -1962,10 +2020,10 @@ public final class Check {
             fill(-5,0,2,0,4,2,Blocks.DEEPSLATE);
             if(blockedGrip)fill(0,0,3,0,4,3,Blocks.DEEPSLATE);
             fill(3,0,4,3,0,4,Blocks.TORCH);
-            teleport(.5,14.5,180,-7);
+            teleport(.5,14.5,208,-7);
         }
         if(age==5){
-            spawn(0,Hunter.Phase.STALK);field(h,"watchFor",500);
+            spawn(0,Hunter.Phase.STALK);field(h,"lastKnown",new Vec3(.5,Y,14.5));field(h,"watchFor",500);
             before=h.position();
         }
         if(age>=5)meter(p,100);
@@ -1977,14 +2035,14 @@ public final class Check {
             shot=blockedGrip?"peek-edge":"peek";
         }
         if(age==74){
-            check(h.peekSide()==1&&h.phase()==Hunter.Phase.STANDOFF&&h.gazeId()==p.getId(),"corner eye contact sustains an upright standoff");
+            check(h.peekSide()==1&&h.phase()==Hunter.Phase.STALK&&h.gazeId()==p.getId(),"Vorax watches from cover until noticed");
             check(blockedGrip?!h.wrapsCorner():h.wrapsCorner(),"select grip according to player-facing clearance, blocked "+blockedGrip);
             shot=blockedGrip?"peek-blocked":"peek-held";
-            teleport(.5,14.5,12,0);
+            teleport(.5,14.5,180,-7);
         }
-        if(age==85){
+        if(age==94){
             check(grips>2&&palmError<.035,"corner grip matches the exposed face in "+grips+" rendered samples, max error "+palmError);
-            check(h.peekSide()==0&&h.gazeId()==-1&&h.getTarget()==null,"turning away retracts behind wall and drops eye contact");
+            check(h.peekSide()==0&&h.gazeId()==-1&&h.getTarget()==null&&h.phase()==Hunter.Phase.RETREAT,"eye contact causes withdrawal behind the wall");
             check(furthest<.124,"forearms overlap palms through reach, peek, release "+furthest);
             clear();fill(-5,0,2,0,4,2,Blocks.AIR);
             if(!blockedGrip){blockedGrip=true;age=0;break;}
@@ -2000,7 +2058,7 @@ public final class Check {
     }
     case 27:case 28:case 29:{
         if(age==1){
-            p.setHealth(20);teleport(.5,1.93,180,32);
+            snapStart=0;p.setHealth(20);p.invulnerableTime=0;teleport(.5,1.93,180,32);
             fill(-1,stage==28?2:1,-3,1,4,0,Blocks.DEEPSLATE);
         }
         if(age==6){
@@ -2009,17 +2067,29 @@ public final class Check {
             field(h,"nextGrab",0);field(h,"attackAt",2);
         }
         if(age>=6)meter(p,100);
-        if(age==12){
-            check(h.action()==Hunter.SNAP&&h.body()==(stage==28?Hunter.BENT:Hunter.LOW)&&p.getHealth()==20,"low jaw wind-up, no swipe, grab or execution in setup "+stage);
-            if(stage!=27)teleport(.5,4.5,180,2);
+        if(age<7)break;
+        if(snapStart==0){
+            if(h.action()!=Hunter.SNAP){
+                if(age>12)throw new AssertionError("no prompt jaw attack "+stage);
+                break;
+            }
+            snapStart=age;
+            field(h,"attackAt",9999); // Isolate one bite even after recovery.
+            check(h.body()==(stage==28?Hunter.BENT:Hunter.LOW)&&p.getHealth()==20,"low jaw wind-up, no swipe, grab or execution in setup "+stage);
         }
-        if(age==15)shot="low-jaw-"+stage;
-        if(age>=13&&age<=30&&h.action()!=Hunter.SNAP)throw new AssertionError("low attack changed to "+h.action());
-        if(age==29)check(stage==27?p.getHealth()>0&&p.getHealth()<20:p.getHealth()==20,"jaw contact respects range and gives ordinary damage in setup "+stage);
+        int elapsed=age-snapStart;
+        if(elapsed==Hunter.BITE_CONTACT-2&&stage!=27)teleport(.5,4.5,180,2);
+        if(elapsed==Hunter.BITE_CONTACT-1)shot="low-jaw-"+stage;
+        if(elapsed<Hunter.BITE_CONTACT&&p.getHealth()<20)throw new AssertionError("early jaw damage");
+        if(elapsed<Hunter.SNAP_TIME&&h.action()!=Hunter.SNAP)throw new AssertionError("low attack changed to "+h.action());
+        if(elapsed==Hunter.BITE_CONTACT){
+            note("Jaw "+stage+" lifetime="+p.tickCount+" windup="+elapsed+" hp="+p.getHealth()+" gap="+h.distanceTo(p));
+            check(stage==27?p.getHealth()>0&&p.getHealth()<20:p.getHealth()==20,"jaw contact respects range and gives ordinary damage in setup "+stage);
+        }
         if(age==37){
             clear();fill(-1,1,-3,1,4,0,Blocks.AIR);
-            if(stage!=29){next();break;}
-            next();
+            if(stage==29&&Boolean.getBoolean("vorax.strikeTrial")){stage=32;age=0;}
+            else next();
         }
         break;
     }
@@ -2112,8 +2182,8 @@ public final class Check {
     case 32:{
         if(Boolean.getBoolean("vorax.feedTrial")){finish(null);break;}
         int which=(age-1)/51,dt=(age-1)%51;
-        int move=new int[]{Hunter.SWIPE,Hunter.REEL,Hunter.MAUL,Hunter.HAMMER}[which];
-        String name=new String[]{"swipe","hook","maul","hammer"}[which];
+        int move=new int[]{Hunter.SWIPE,Hunter.REEL,Hunter.MAUL,Hunter.RAKE}[which];
+        String name=new String[]{"swipe","hook","maul","rake"}[which];
         if(dt==0){
             if(which==0){clear();fill(-5,0,-6,5,4,8,Blocks.AIR);hall();}
             armor(true);p.setHealth(20);p.invulnerableTime=0;
@@ -2155,17 +2225,34 @@ public final class Check {
                 int id=(int)call(h,"selectStrike");moves.add(id);repeats|=last==id;
                 last=id;field(h,"lastStrike",id);
             }
-            check(!repeats&&moves.equals(Set.of(Hunter.REEL,Hunter.HAMMER,Hunter.MAUL)),"standing target 100 draws no swats or repeats "+moves);
-            call(h,"attack");check(moves.contains(h.action()),"real attack chooses a special for stationary target "+h.action());
+            check(!repeats&&moves.equals(Set.of(Hunter.SWIPE,Hunter.REEL,Hunter.RAKE,Hunter.MAUL)),"standing target 100 draws include claws without repeats "+moves);
+            field(h,"nextGrab",9999);call(h,"attack");check(moves.contains(h.action()),"real attack chooses a strike for stationary target "+h.action());
+            check((int)call(h,"captive")==-1,"ordinary attacks never take the camera");
         }
-        if(dt==15&&n>0)call(h,"beginStrike",n==1?Hunter.HAMMER:Hunter.MAUL);
+        if(dt==15&&n>0)call(h,"beginStrike",n==1?Hunter.RAKE:Hunter.MAUL);
+        if(dt==15)field(h,"attackAt",9999);
         if(dt==16&&n==0)teleport(.5,5.75,180,0);
-        if(dt==28&&n==1)teleport(1.62,2.08,180,0);
-        if(dt==25&&n==2)fill(0,0,1,0,4,1,Blocks.DEEPSLATE);
+        if(n==1&&dt==15+(int)call(Hunter.class,"windup",Hunter.RAKE)-5)teleport(1.62,2.08,180,0);
+        if(n==2&&dt==15+(int)call(Hunter.class,"windup",Hunter.MAUL)-4)fill(0,0,1,0,4,1,Blocks.DEEPSLATE);
         if(dt==46){
-            check(landed==0&&p.getHealth()==20,new String[]{"retreat out of reach","sidestep committed hammer within range","solid wall cuts off maul"}[n]);
+            check(landed==0&&p.getHealth()==20,new String[]{"retreat out of reach","sidestep committed rake within range","solid wall cuts off maul"}[n]);
+            if(n==0){
+                call(h,"beginStrike",Hunter.SWIPE);
+                int first=h.swingSide();
+                call(h,"beginStrike",Hunter.MAUL);
+                call(h,"beginStrike",Hunter.RAKE);
+                int second=h.swingSide();
+                call(h,"beginStrike",Hunter.REEL);
+                call(h,"beginStrike",Hunter.SWIPE);
+                check(Math.abs(first)==1&&first==-second&&h.swingSide()==first&&
+                    (int)call(h,"captive")==-1,"left and right alternate across hooks and bites without camera capture");
+            }
             clear();
-            if(n==2){fill(0,0,1,0,4,1,Blocks.AIR);next();}
+            if(n==2){
+                fill(0,0,1,0,4,1,Blocks.AIR);
+                if(Boolean.getBoolean("vorax.strikeTrial")){finish(null);return;}
+                next();
+            }
         }
         break;
     }
@@ -2176,19 +2263,20 @@ public final class Check {
         if(h!=null)meter(p,100);
         if(age==12){
             var options=Class.forName("io.github.lexlavelock.vorax.Impact$Style").getEnumConstants();
-            check(Arrays.toString(options).equals("[WALL, SLAM, ARC, LEFT, RIGHT]"),"only five throw directions "+Arrays.toString(options));
-            check((boolean)call(h,"lift",1)&&(int)call(h,"captive")==p.getId(),"slam picks only the lifted viewer");
+            check(Arrays.toString(options).equals("[WALL, ARC, LEFT, RIGHT]"),"only outward throws "+Arrays.toString(options));
+            check((boolean)call(h,"lift",1)&&(int)call(h,"captive")==p.getId(),"arc picks only the lifted viewer");
         }
-        if(age>=13&&age<=48&&p.position().subtract(h.position()).horizontalDistance()<1.79)throw new AssertionError("crowded pickup");
-        if(age==40)check(h.action()==Hunter.HOLD&&p.position().subtract(h.position()).horizontalDistance()>2.14&&p.getY()>Y+1.95,"raised grip stays at arm length, horizontal gap "+p.position().subtract(h.position()).horizontalDistance());
-        if(age==46){
+        if(age>=13&&age<=36&&p.position().subtract(h.position()).horizontalDistance()<1.79)throw new AssertionError("crowded pickup");
+        if(age==34)check(h.action()==Hunter.HOLD&&p.position().subtract(h.position()).horizontalDistance()>2.14&&p.getY()>Y+.78,"raised grip stays at arm length, horizontal gap "+p.position().subtract(h.position()).horizontalDistance());
+        if(age==36){
             looking=false;
             check(lenses>4&&closestView>=mc.options.fov().get()*.94,"pickup maintains configured FOV, minimum "+closestView+" at setting "+mc.options.fov().get());
             check(looks>5&&pushes>4&&turnSpike<42&&missYaw<7,
                 "camera resists "+pushes+" mouse attempts over "+looks+" frames, max delta "+turnSpike+" degrees, end error "+missYaw);
         }
-        if(age==54)check(clutches>3&&worstHold<.36,"both palms flank the elevated player, midpoint or span deviation "+worstHold+" samples "+clutches);
-        if(age==54)check((int)call(h,"captive")==-1&&h.action()==Hunter.RELEASE,"camera released on throw");
+        if(age==40)check(clutches>3&&worstHold<.36,"both palms flank the elevated player, midpoint or span deviation "+worstHold+" samples "+clutches);
+        if(age==12+Hunter.LIFT+4)check((int)call(h,"captive")==-1&&h.action()==Hunter.RELEASE,"camera released on throw");
+        if(age==67)check(h.getTarget()==p&&h.getZ()>1.5,"lone thrown player pursued after release "+h.position());
         if(age==92){clear();teleport(.5,1.83,32,8);p.setHealth(20);percent.set(0);}
         if(age==102){spawn(0,Hunter.Phase.HUNT);field(h,"attackAt",9999);}
         if(age==110)check((boolean)call(h,"lift",1)&&(int)call(h,"captive")==-1,"zero chance leaves pickup view free");
@@ -2202,8 +2290,8 @@ public final class Check {
         if(age==1){teleport(.5,1.98,180,0);p.setItemSlot(EquipmentSlot.OFFHAND,new ItemStack(Items.SHIELD));}
         if(age==8){spawn(0,Hunter.Phase.HUNT);field(h,"attackAt",9999);}
         if(age==16){
-            check(p.isBlocking()&&(int)call(h,"selectStrike")==Hunter.HAMMER,"raised shield draws an overhead smash");
-            call(h,"beginStrike",Hunter.HAMMER);field(h,"attackAt",9999);
+            check(p.isBlocking()&&(int)call(h,"selectStrike")==Hunter.RAKE,"raised shield draws a lateral rake");
+            call(h,"beginStrike",Hunter.RAKE);field(h,"attackAt",9999);
         }
         if(age==37)check(p.getHealth()==20&&p.getCooldowns().isOnCooldown(Items.SHIELD),"shield takes the hit and goes on cooldown");
         if(age==49){

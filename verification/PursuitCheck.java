@@ -12,7 +12,32 @@ public final class PursuitCheck {
         if (!ok) throw new AssertionError(issue);
     }
 
+    private static void warningIntervals(){
+        var rng=net.minecraft.util.RandomSource.create(34419L);
+        for(int base:new int[]{5,301,300,86400}){
+            int spread=base/2,early=0,late=0,immediate=0;
+            long sum=0;
+            for(int i=0;i<16384;i++){
+                int first=Encounter.Clock.delay(rng,base,false);
+                int repeat=Encounter.Clock.delay(rng,base,true);
+                require(first>=base&&first<=base*2,"First warning outside configured range");
+                require(Math.abs(repeat-base*2)<=spread,"Repeat warning outside configured range");
+                if(repeat<base*2)early++;
+                if(repeat>base*2)late++;
+                sum+=repeat;
+                int arrival=Encounter.Clock.arrival(rng,false);
+                if(arrival==0)immediate++;
+                else require(arrival>=3&&arrival<=36,"Invalid delay after a single warning");
+            }
+            require(early>5500&&late>5500&&Math.abs(sum/16384.-base*2)<.03*spread,
+                "Predictable or biased repeat warning");
+            require(immediate>5100&&immediate<5850,"Skewed immediate arrival chance");
+        }
+        System.out.println("Checked 65,536 first warnings, repeat waits and arrival windows.");
+    }
+
     public static void main(String[] args) {
+        warningIntervals();
         PursuitMemory cautious = new PursuitMemory();
         PursuitMemory runner = new PursuitMemory();
         for (int t = 0; t < 36; t++) cautious.observe(t, EYES, LOOK, Vec3.ZERO);
@@ -93,8 +118,24 @@ public final class PursuitCheck {
         require(!walker.walkingAway(15, Vec3.ZERO), "Acted on an unseen step");
         require(!sprint.walkingAway(14, Vec3.ZERO), "Matched a sprint");
         require(!crossing.walkingAway(14, Vec3.ZERO), "Matched a crossing walker");
+        require(Math.abs(sprint.recedingSpeed(14,Vec3.ZERO)-.286)<.00001,"Failed to follow sprint");
+        require(crossing.recedingSpeed(14,Vec3.ZERO)==0,"Led a sidestep");
+        require(sprint.recedingSpeed(14,new Vec3(20,0,0))==0,"Led an approaching player");
+        require(sprint.recedingSpeed(15,Vec3.ZERO)==0,"Led an unseen player");
+        for(int step=2;step<=4;step++){
+            PursuitMemory run=new PursuitMemory();
+            for(int t=0;t<=12;t++)
+                run.observe(t,new Vec3(12+(t/step)*step*.27,0,0),ahead,Vec3.ZERO);
+            require(run.recedingSpeed(12,Vec3.ZERO)>.18,"Grouped sprint mistaken for a turn");
+            Vec3 end=new Vec3(12+12*.27,0,0);
+            run.observe(13,step==2?end.add(-.22,0,0):step==3?end.add(0,0,.22):end.add(2,0,0),ahead,Vec3.ZERO);
+            require(run.recedingSpeed(13,Vec3.ZERO)==0,"Led a reversal, sidestep or teleport");
+        }
+        for(int t=15;t<=18;t++)sprint.observe(t,new Vec3(12+14*.286,0,0),ahead,Vec3.ZERO);
+        require(sprint.recedingSpeed(18,Vec3.ZERO)==0,"Led a stopped runner");
         walker.resume(15);
         require(!walker.walkingAway(15, Vec3.ZERO), "Matched a previous quarry's walk");
+        require(walker.recedingSpeed(15,Vec3.ZERO)==0,"Led a previous quarry");
 
         PursuitMemory batched = new PursuitMemory();
         for (int t = 0; t <= 18; t++) {
@@ -108,6 +149,7 @@ public final class PursuitCheck {
         batched.observe(20, new Vec3(16, 0, 0), ahead, Vec3.ZERO);
         require(!batched.walkingAway(20, Vec3.ZERO), "Filled a missing sighting");
         require(batched.walkingStep(20).lengthSqr() == 0, "Retained pre-cover speed");
+        require(batched.recedingSpeed(20,Vec3.ZERO)==0,"Used pre-cover samples for a hook");
         for (int t = 21; t <= 30; t++)
             batched.observe(t, new Vec3(16 + (t - 20) * .216, 0, 0), ahead, Vec3.ZERO);
         require(!batched.walkingAway(30, Vec3.ZERO), "Mixed in samples from before the interruption");
@@ -195,6 +237,78 @@ public final class PursuitCheck {
         miner.resume(59);
         require(miner.workExit(59,cut.getCenter())==null,"Retained a previous quarry's tunnel");
 
-        System.out.println("Checked pursuit evidence, baiting, attention, isolation, branch memory and mining.");
+        // Pure sample arithmetic. These tests have no Level, entities,
+        // event injection, world generation or influence on gameplay.
+        for(int direction:new int[]{-1,1})for(int radius=2;radius<=4;radius++){
+            var trail=new HuntingTrail();
+            boolean recognized=false;
+            for(int n=0;n<160;n++){
+                double angle=direction*n*.229/radius;
+                trail.contact(n,new Vec3(radius*Math.cos(angle),-42,radius*Math.sin(angle)));
+                var lap=trail.takeLoop(n);
+                if(lap!=null){
+                    require(lap.center().distanceTo(new Vec3(0,-42,0))<1.25,"Misplaced loop center");
+                    require(trail.takeLoop(n)==null,"Reused a loop");
+                    recognized=true;break;
+                }
+            }
+            require(recognized,"Missed a repeated arc");
+        }
+        // Rounded field observations from an uneven six-block pillar loop.
+        // The sample gaps include attacks and jumps over natural stone.
+        double[][] uneven={
+            {80, -55.5, -17, 90.99},
+            {85, -55.3, -16.58, 89.53},
+            {99, -54.06, -16, 89.55},
+            {104, -52.71, -16, 89.74},
+            {124, -49.19, -16.23, 89.42},
+            {133, -49.42, -17, 90.71},
+            {138, -49.59, -17, 92.09},
+            {143, -49.56, -17, 93.49},
+            {147, -49.54, -16.25, 94.7},
+            {157, -50.33, -16, 95.54},
+            {172, -53.56, -16.57, 95.81},
+            {177, -54.85, -17, 95.58},
+            {188, -55.63, -16.2, 94.6},
+            {205, -55.48, -16.6, 91.28}
+        };
+        HuntingTrail around=new HuntingTrail();
+        HuntingTrail falling=new HuntingTrail();
+        for(double[] sample:uneven){
+            int tick=(int)sample[0];
+            around.contact(tick,new Vec3(sample[1],sample[2],sample[3]));
+            falling.contact(tick,new Vec3(sample[1],sample[2]-tick*.07,sample[3]));
+        }
+        var reverse=around.takeLoop(205);
+        require(reverse!=null&&reverse.center().distanceTo(new Vec3(-52.5,-17,92.5))<1.3,
+            "Lost a sprinting caver on the uneven circuit");
+        require(reverse.ahead().distanceTo(reverse.exit())>4,"Chose the runner’s own side of the pillar");
+        require(falling.takeLoop(205)==null,"Mistook a descent for a return to the same pillar");
+
+        // Two reacquisitions while mining in seed 592431. The player
+        // moved only 1.4 blocks and the hunter stepped out of cover.
+        HuntingTrail cover=new HuntingTrail();
+        Vec3 first=new Vec3(-32.581,-12.58,-46.584);
+        Vec3 second=new Vec3(-33.267,-12,-45.387);
+        require(!cover.repeatedPass(36,first)&&!cover.repeatedPass(85,second),"A flicker at an ore vein triggered an ambush");
+        require(!cover.repeatedPass(114,first.add(0,3,0)),"Vertical motion counted as a pass");
+        require(cover.repeatedPass(130,first.add(3,0,0)),"Missed a distinct return to cover");
+        require(!cover.repeatedPass(160,first),"Reused a spent pass");
+        require(!cover.repeatedPass(276,first.add(3,0,0)),"Small glimpses renewed a stale pass");
+        cover.clearPass();
+        require(!cover.repeatedPass(294,first),"Reused a pass after a target change");
+        HuntingTrail branch=new HuntingTrail();
+        for(int n=0;n<180;n++){
+            Vec3 here=new Vec3((45-Math.abs(n%90-45))*.31,0,0);
+            branch.contact(n,here);
+            require(branch.takeLoop(n)==null,"Straight double-back called a loop");
+        }
+        require(Vec3.ZERO.equals(branch.wayBack(181,EYES)),"No observed return passage");
+        require(new HuntingTrail().wayBack(181,EYES)==null,"Leaked a return route to another target");
+        branch.defer(250);
+        require(branch.wayBack(205,EYES)==null&&branch.wayBack(690,EYES)==null,"Stale or repeated trap");
+        branch.contact(700,new Vec3(40,0,30));
+        require(branch.wayBack(710,EYES)==null,"Inferred a path across a discontinuity");
+        System.out.println("Checked pursuit evidence, attention, isolation, mining, return paths and circuits.");
     }
 }

@@ -11,6 +11,7 @@ import net.minecraft.util.Mth;
  * velocity (which also changes during teleports, knockback and grabs).
  */
 final class PursuitMemory {
+    final HuntingTrail trail=new HuntingTrail();
     private Vec3 seen,heard;
     private Vec3 track=Vec3.ZERO;
     private long noiseTime=-1;
@@ -127,6 +128,7 @@ final class PursuitMemory {
     private long impact=-1;
     private Vec3 vein;
     private int chain,period;
+    long lastBlow(){return impact;}
     void breakHeard(long time,Vec3 point){
         if(time<=impact)return;
         long gap=time-impact;
@@ -164,7 +166,7 @@ final class PursuitMemory {
     private void stopListening(){impact=-1;vein=null;chain=period=0;}
 
     void resume(int now){
-        stopListening();continuous=0;
+        stopListening();continuous=sightings=0;
         clearWork();
         interval=0;expected=-100;
         seen=heard=bend=entry=null;seenAt=-100;noiseTime=-1;
@@ -178,8 +180,11 @@ final class PursuitMemory {
 
     void observe(int now,Vec3 at,Vec3 look,Vec3 hunter){
         lastActive=now;
+        trail.contact(now,at);
         scan(now,look);
-        continuous=seen!=null&&now==seenAt+1&&seen.distanceToSqr(at)<.64?Math.min(15,continuous+1):0;
+        boolean linked=seen!=null&&now==seenAt+1;
+        sightings=linked?Math.min(9,sightings+1):0;
+        continuous=linked&&seen.distanceToSqr(at)<.64?Math.min(15,continuous+1):0;
         walk[now&15]=at;
         Vec3 bearing=hunter.subtract(at);
         double sq=bearing.horizontalDistanceSqr();
@@ -253,7 +258,27 @@ final class PursuitMemory {
     // zero followed by a double step, or a double step several ticks later.
     // Measure over both halves of a short walk. Never fill a gap in vision.
     private final Vec3[] walk=new Vec3[16];
-    private int continuous;
+    private int continuous,sightings;
+    // Only queried when choosing a strike. Several sprint packets can
+    // arrive together, which looks like a turn to the long-range planner.
+    // Use the actual ground covered, and drop the lead on a cut or stop.
+    double recedingSpeed(int now,Vec3 hunter){
+        if(now!=seenAt||sightings<9)return 0;
+        double x=seen.x-hunter.x,z=seen.z-hunter.z;
+        double gap=Math.sqrt(x*x+z*z);
+        if(gap<.01)return 0;
+        double travel=0;
+        for(int i=0;i<9;i++){
+            Vec3 b=walk[(now-i)&15],a=walk[(now-i-1)&15];
+            double dx=b.x-a.x,dz=b.z-a.z;
+            if(b.distanceToSqr(a)>1.25*1.25)return 0;
+            double away=(x*dx+z*dz)/gap;
+            if(i<4&&(away<-.04||Math.abs(x*dz-z*dx)/gap>Math.max(.08,away)))return 0;
+            travel+=away;
+            if(i==3&&travel<.16)return 0;
+        }
+        return travel>0&&travel<=9*.4?travel/9:0;
+    }
     boolean walkingAway(int now,Vec3 hunter){
         if(seenAt!=now||continuous<14||watchful()||pressing()||turned(now))return false;
         Vec3 from=walk[(now-14)&15],half=walk[(now-7)&15];
