@@ -230,7 +230,8 @@ final class Stride {
     static float cycle(float phase,int i){float p=phase-offset(i);return p-Mth.floor(p);}
     static float ease(float p){p=Mth.clamp(p,0f,1f);return p*p*(3-2*p);}
     static double catchReach(Hunter h,int sign){
-        return (h.entry()==Hunter.LOW?1.79:1.54)+(sign==h.firstHand()?.19:-.19);
+        boolean first=sign==h.firstHand();
+        return h.entry()==Hunter.LOW?(first?1.39:1.79):(first?1.65:1.91);
     }
     // An uneven recovery. The unloaded wrist drags, then darts out just
     // before the next contact. Use the same wrap point as the material sound.
@@ -269,7 +270,7 @@ final class Stride {
         if(mantleBeats(h))return;
         int down=h.entryAge();
         if(down<previousDrop)previousDrop=-1;
-        if(down>=0&&d<.035&&h.action()==Hunter.IDLE){
+        if(down>=0&&h.action()==Hunter.IDLE){
             for(int i=2;i<4;i++){
                 int sign=i==2?-1:1,beat=h.catchTick(sign);
                 if(previousDrop<beat&&down>=beat&&down<beat+2)
@@ -328,6 +329,7 @@ final class Stride {
             }
             if(hand){
                 if(time>=0&&time<=Hunter.LET_GO+7)continue;
+                if(down>=0&&down<=14)continue;
                 if(weight<.52f||h.action()!=Hunter.IDLE)continue;
                 if(!low&&h.body()!=Hunter.BENT)continue;
             }
@@ -351,7 +353,7 @@ final class Stride {
         }
         if(hand&&h.pullMark()!=0)z=TunnelPull.front(TunnelPull.low(h.pullMark()));
         if(!hand&&sprint>0){x=Mth.lerp(sprint,x,.181*sign);z=Mth.lerp(sprint,z,.592);}
-        if(hand&&h.entryAge()>=0&&h.entryAge()<Hunter.lowerTicks(h.entry())){
+        if(hand&&h.entryAge()>=0&&h.entryAge()<=14){
             x=sign*.28;z=catchReach(h,sign);
         }
         if(bound>=.54f&&!low&&!crouch&&h.action()==Hunter.IDLE){

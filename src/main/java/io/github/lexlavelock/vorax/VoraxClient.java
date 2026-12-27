@@ -50,7 +50,7 @@ final class Skin extends EntityRenderer<Hunter> {
     static final int[] SIDES={-1,1};
     static final class Motion {
         Quaternionf rotation;
-        Vec3 pos;
+        Vec3 pos,renderOrigin;
         final org.joml.Matrix4f inverse=new org.joml.Matrix4f();
         final org.joml.Vector3f look=new org.joml.Vector3f();
         float feeding,swallow,chewing,mealHeight,stareTime,landedAt=-100;
@@ -58,8 +58,8 @@ final class Skin extends EntityRenderer<Hunter> {
         Hunter.Phase lastPhase;
         Vec3 supper=v(0,0,1.32);
         float follow,force,retract,maulReach;
-        float gazeX,gazeY,aimError,bite,openBite,chomp,hoist,voice,jaw,headTilt,headYaw;
-        float rim=-1,drag,stepIn,firstStep,press,emerge;
+        float gazeX,gazeY,aimError,bite,openBite,chomp,hoist,voice,jaw,fringe,headTilt,headYaw;
+        float rim=-1,drag,stepIn,firstStep,emerge;
         float twitchAt=-100,nextTwitch=12,jerk,kick,aftershock;
         int hookSide;
         Vec3 wallGrip;
@@ -69,10 +69,11 @@ final class Skin extends EntityRenderer<Hunter> {
         final Vec3[] loose=new Vec3[2];
         final boolean[] fitted=new boolean[2];
         final Rig rig=new Rig(fore,pad);
+        final HitReaction wound=new HitReaction();
         float sprint,sprintPose,walking,armPace,shiver,echo;
         final HeadMotion head=new HeadMotion();
         final ClimbPose climb=new ClimbPose();
-        final Matrix4f solvedHead=new Matrix4f();
+        final Matrix4f animatedHead=new Matrix4f(),solvedHead=new Matrix4f();
         boolean headValid;
         final RestPose rest;
         double rawLevel,renderLevel;
@@ -87,16 +88,16 @@ final class Skin extends EntityRenderer<Hunter> {
             offset=6.28f*rhythm.nextFloat();
             restSide=rhythm.nextBoolean()?1:-1;
         }
-        Vec3 sight,lastEyes,lastFeet,release=Vec3.ZERO;
+        Vec3 sight,lastEyes,release=Vec3.ZERO;
         float lastLook=-100, drawBack;
-        int fitPass;
         final Vec3[] heldPalm=new Vec3[2];
         float bound,leaping,jawDrive,fangClose;
         float gather,drive,cornerWeight;
         int outside;
-        float tuck,duck,stand,squeeze,slot,recover,slope;
-        float lower=-1,settling,kneel,dropSide;
-        float work,slam,draw,passage,brace,heft,haul,driveOut,dropLoad,rising;
+        final CrawlMotion crawl=new CrawlMotion();
+        float tuck,duck,stand,squeeze,slot,slope;
+        float lower=-1,settling,dropSide;
+        float work,slam,draw,brace,heft,haul,driveOut,rising;
         double terrain;
         Vec3 workAt=Vec3.ZERO;
         float balance,bank,surge,fall,counter;
@@ -104,8 +105,9 @@ final class Skin extends EntityRenderer<Hunter> {
         float turn,heading,pan,nod,neckYaw,neckPitch,scan,scanPitch,twist,searchAt;
         float coil,air,impact,smell,hear,earSide,listenShift,listenCheck,shout,grade,dt,drawLoad;
         final Vec3[] palms=new Vec3[2],elbows=new Vec3[2];
-        final float[] wristPitch=new float[2],room=new float[4];
+        final float[] wristPitch=new float[2],room=new float[4],drawIn=new float[2];
         float headSpace;
+        float roof=4;
         Stride gait;
         int action,nextDrop=4;
         final Clearance contacts=new Clearance();
@@ -291,9 +293,18 @@ final class Skin extends EntityRenderer<Hunter> {
         Motion m=states.computeIfAbsent(h,Motion::new);
         float t=h.tickCount+partial,dt=Mth.clamp(t-m.clock,0,3);
         Vec3 pos=h.getPosition(partial);
-        if(m.pos!=null&&m.pos.distanceToSqr(pos)>36){
+        if(m.renderOrigin!=null&&m.renderOrigin.distanceToSqr(pos)>36){
             m=new Motion(h);states.put(h,m);
         }
+        // A shadow pass, outline or paused redraw can ask for the same
+        // instant again. Reuse the entire connected rig, but submit it
+        // with this pass's view, lighting and buffers.
+        if(!m.headValid||m.clock!=t||!pos.equals(m.renderOrigin)||h.action()!=m.action)
+            animate(h,m,pos,partial,t,dt);
+        drawPose(h,m,pos,stack,source,packed);
+        super.render(h,yaw,partial,stack,source,packed);
+    }
+    private void animate(Hunter h,Motion m,Vec3 pos,float partial,float t,float dt){
         float smooth=m.pos==null?1:damp(dt,.265f);
         Stride gait=m.gait=Stride.of(h);
         m.dt=dt;
@@ -326,7 +337,7 @@ final class Skin extends EntityRenderer<Hunter> {
             // A wall crawler at rest has no travel tangent. Keep the last
             // one until it moves instead of flipping between up and sideways.
             boolean resting=h.side().getAxis().isHorizontal()&&h.aim()==0&&
-                pos.distanceToSqr(m.pos)<1e-6&&m.action!=Hunter.LEAP;
+                pos.distanceToSqr(m.renderOrigin)<1e-6&&m.action!=Hunter.LEAP;
             if(!resting||m.climb.weight>0)
                 m.rotation.slerp(desired,damp(dt,m.action==Hunter.LEAP?.48f:.25f+.51f*m.climb.weight));
         }
@@ -335,25 +346,17 @@ final class Skin extends EntityRenderer<Hunter> {
         m.turn=Mth.lerp(damp(dt,.39f),m.turn,Mth.clamp(-Mth.wrapDegrees(angle-m.heading)*.015f,-.84f,.84f));
         clearance=m.contacts;
         Vec3 visual=clearance.prepare(h,pos,m.rotation);
-        m.clock=t;m.pos=visual;
+        // Late block updates may move the rendered body clear of a wall.
+        // Other passes still arrive at the original interpolated position.
+        m.clock=t;m.renderOrigin=pos;m.pos=visual;
         attention(h,m,partial,dt,t);
 
-        outer=stack;buffer=source.getBuffer(RenderType.entitySolid(HIDE));
         posture(h,m,partial,t,initial);
-        light=packed;overlay=OverlayTexture.pack(0,h.hurtTime>0||h.deathTime>0);
         matrix.pushPose();
         matrix.translate(0,.5,0);matrix.mulPose(m.rotation);matrix.translate(0,-.5,0);
         if(h.deathTime>0)matrix.mulPose(Axis.ZP.rotation(Math.min(1,(h.deathTime+partial)/18)*1.48f));
-        // Shift the complete model together, including the eyes, pads and
-        // jaw. Keep local joint fitting and the footstep clock independent.
-        if(visual!=pos){
-            stack.pushPose();
-            stack.translate(visual.x-pos.x,visual.y-pos.y,visual.z-pos.z);
-        }
-        pose(h,m,t,partial,dt,source);
-        if(visual!=pos)stack.popPose();
-        matrix.popPose();buffer=null;outer=null;clearance=null;
-        super.render(h,yaw,partial,stack,source,packed);
+        pose(h,m,t,partial,dt);
+        matrix.popPose();clearance=null;
     }
     static float damp(float dt,float speed){return 1-(float)Math.exp(-speed*dt);}
     // Blend a sequence of load-bearing poses. Fold before reaching a lintel,
@@ -362,46 +365,11 @@ final class Skin extends EntityRenderer<Hunter> {
         boolean airborne=m.action==Hunter.LEAP||m.action==Hunter.COIL||m.action==Hunter.LAND;
         boolean floor=clearance.horizontal()&&!airborne;
         float dt=first?20:m.dt;
-        // The server commits to a passage along the route, independent of head yaw.
-        // Fold hips, catch the floor, then bring the ribs below the lintel.
-        // When the next cell is lower again, start from the existing crouch.
-        int depth=floor?h.entry():0;
-        boolean entering=depth!=0;
-        float age=entering?h.entryAge()+partial:-1;
-        if(entering){
-            m.lower=age;
-            m.dropSide=h.firstHand();
-            m.settling=Stride.ease(age/5)*Stride.ease((Hunter.lowerTicks(depth)+3-age)/6);
-        }else{
-            m.lower=-1;
-            m.settling=Mth.approach(m.settling,0,dt*.14f);
-        }
-        boolean tunnel=floor&&(h.entry()==Hunter.LOW||h.body()==Hunter.LOW&&!airborne&&m.action!=Hunter.LAND);
+        m.crawl.advance(h,m,dt,partial,floor,first);
+        boolean entering=m.lower>=0;
+        boolean tunnel=floor&&(h.entry()==Hunter.LOW||h.body()==Hunter.LOW);
         boolean low=tunnel||h.body()==Hunter.LOW;
-        boolean bend=low||h.entry()==Hunter.BENT||h.body()==Hunter.BENT;
-        if(low)m.recover=t+5;
-        boolean unfolding=!bend&&t>=m.recover&&(m.duck>.08f||m.tuck>.08f);
-        m.rising=Mth.approach(m.rising,unfolding?1:0,dt*.15f);
-        float drop=airborne||!floor?.31f:.063f;
-        if(entering){
-            // Never lift a crawling hunter in order to replay an entrance.
-            m.duck=Mth.approach(m.duck,Math.max(m.duck,Mth.clamp((age-.7f)/(depth==Hunter.LOW?12.6f:15.7f),0,1)),dt*.09f);
-            if(depth==Hunter.LOW){
-                float fold=Mth.clamp((age-8)/12.5f,0,1);
-                m.tuck=Mth.approach(m.tuck,Math.max(m.tuck,fold),dt*.09f);
-                m.squeeze=Mth.approach(m.squeeze,Math.max(m.squeeze,fold),dt*.09f);
-            }else{
-                m.tuck=Mth.approach(m.tuck,0,dt*.046f);
-                m.squeeze=Math.min(m.squeeze,m.tuck);
-            }
-        }else{
-            m.duck=Mth.approach(m.duck,bend||m.tuck>.23f?1:0,dt*(bend?.075f:.045f));
-            // On open ground the shoulders tip first. The back legs trail by a few ticks.
-            boolean settle=low&&!tunnel&&floor;
-            m.tuck=Mth.approach(m.tuck,low?1:0,dt*(low?settle?drop*Stride.ease(m.duck/.48f):drop:t<m.recover?0:.046f));
-            m.squeeze=Mth.approach(m.squeeze,tunnel?1:0,dt*(tunnel?.064f:t<m.recover&&floor?.0f:.048f));
-        }
-        m.stand=Mth.approach(m.stand,h.body()==Hunter.LOOM?1:0,dt*.052f);
+        boolean bend=low||entering||h.body()==Hunter.BENT;
         // A spring already has both hands underneath the chest. Absorb
         // the landing, straighten the elbows and drive the hips up before
         // the next attack. A low roof keeps the normal tunnel recovery.
@@ -409,7 +377,6 @@ final class Skin extends EntityRenderer<Hunter> {
         float after=t-m.landedAt;
         if(after>3&&after<=23&&clearance.horizontal()&&
                 !entering&&!tunnel&&(m.action==Hunter.LAND||h.body()==Hunter.LOOM||h.body()==Hunter.TALL)){
-            m.recover=t;
             m.tuck=Math.min(m.tuck,1-Stride.ease((after-3)/9));
             m.duck=Math.min(m.duck,1-Stride.ease((after-9)/12));
             if(h.body()==Hunter.LOOM)m.stand=Math.max(m.stand,Stride.ease((after-10)/12));
@@ -417,19 +384,11 @@ final class Skin extends EntityRenderer<Hunter> {
         if(m.climb.weight>0&&!entering&&!low){
             // This recovery starts with both hands on the upper tread.
             // Carry the crouch through the first step, then drive up.
-            m.recover=t;
             m.tuck=Math.min(m.tuck,1-Mantle.blend(m.climb.time,Mantle.KNEE,Mantle.HEEL+2));
             // Begin rising against the last palm instead of remaining
             // folded until the wrist is already in the air.
             if(!bend)m.duck=Math.min(m.duck,1-Mantle.blend(m.climb.time,Mantle.HEEL-1,Mantle.FINISH-1));
         }
-        m.low=Stride.ease(m.tuck);
-        m.slot=Math.min(Stride.ease(m.squeeze),m.low);
-        m.bent=(1-m.low)*Stride.ease(m.duck);
-        m.loom=(1-m.low-m.bent)*Stride.ease(m.stand);
-        // A floor crawl recovers through a hand-supported crouch. Keep
-        // the rear leg loaded while the first knee steps under the hips.
-        m.press=m.rising*Stride.ease(m.duck)*(1-m.low)*(1-m.slope);
         if(h.bracing()){
             m.rim=h.rimAge()+partial;
             m.hookSide=h.rimLead();
@@ -440,26 +399,34 @@ final class Skin extends EntityRenderer<Hunter> {
         m.emerge=Mth.approach(m.emerge,h.bracing()?Stride.ease(m.rim/6)*Stride.ease((Hunter.RECOVERED-m.rim)/7):0,dt*.16f);
         if(m.rim>0&&m.rim<Hunter.RECOVERED&&!bend){
             // Let the knees follow the lip only once the sternum is outside.
-            m.recover=t;
             m.tuck=Math.min(m.tuck,1-Stride.ease((m.rim-15)/10));
             m.squeeze=Math.min(m.squeeze,m.tuck);
             m.duck=Math.min(m.duck,1-Stride.ease((m.rim-22)/12));
             m.stand=Math.max(m.stand,Stride.ease((m.rim-23)/12));
         }
-        boolean passage=floor&&(h.entry()!=0||h.body()==Hunter.BENT||tunnel||m.tuck>.23f);
-        m.dropLoad=m.settling*sin(Math.PI*m.duck);
-        m.kneel=m.settling*sin(Math.PI*m.tuck);
-        m.passage=Mth.approach(m.passage,passage?1:0,dt*(passage?.103f:.052f));
-        m.brace=Stride.ease(m.passage)*m.bent;
+        // One set of pose weights, after any mantle or rim overrides.
+        m.low=Stride.ease(m.tuck);
+        m.slot=Math.min(Stride.ease(m.squeeze),m.low);
+        m.bent=(1-m.low)*Stride.ease(m.duck);
+        m.loom=(1-m.low-m.bent)*Stride.ease(m.stand);
+        m.brace=floor?m.bent:0;
+        m.crawl.load(m,dt,floor);
         boolean constrained=floor&&(bend||m.slot>.01f||m.brace>.01f);
         boolean flat=tunnel||m.slot>.55f;
-        if(constrained)clearance.measurePassage(h.tickCount,flat);
+        boolean approach=floor&&m.roof<3.58f&&m.move>.05f&&h.action()==Hunter.IDLE;
+        if(constrained||approach)clearance.measurePassage(h.tickCount,flat);
+        clearance.steerHands(dt,m.brace+m.slot);
         for(int i=0;i<4;i++){
+            if(i<2){
+                float close=approach?1-clearance.room(i):0;
+                m.drawIn[i]=Mth.approach(m.drawIn[i],close,dt*(close>m.drawIn[i]?.39f:.16f));
+            }
             float open=constrained?clearance.room(i):0;
             // Draw in before the pinch, then unfold more slowly on exit.
             m.room[i]=Mth.approach(m.room[i],open,dt*(open<m.room[i]?.32f:.115f));
         }
-        float headSpace=constrained?clearance.headSpace(flat):0;
+        float headSpace=constrained&&h.entry()!=Hunter.LOW?clearance.headSpace(flat):0;
+        if(!flat)headSpace=Math.min(headSpace,Math.max(0,m.roof-2.04f))*(1-m.rising);
         m.headSpace=Mth.approach(m.headSpace,headSpace,dt*(headSpace<m.headSpace?.21f:.067f));
         boolean stepping=floor&&h.grade()!=0;
         double lower=stepping?Math.min(0,Math.max(clearance.floor(-.68),clearance.floor(-.43))):0;
@@ -688,7 +655,7 @@ final class Skin extends EntityRenderer<Hunter> {
         if(advance)head.translate(0,SOCKET_Y,0).rotateZ(m.headTilt).translate(0,-SOCKET_Y,0);
         else head.rotateZ(m.headTilt);
     }
-    private void pose(Hunter h,Motion m,float t,float partial,float dt,MultiBufferSource source){
+    private void pose(Hunter h,Motion m,float t,float partial,float dt){
         float c=m.low,b=m.bent,u=Math.max(0,1-b-c),s=m.phase*6.2831853f,run=m.move;
         float out=(int)h.level().getGameTime()-h.strikeTick()+partial;
         boolean special=Hunter.isStrike(m.action)&&m.action!=Hunter.SWIPE;
@@ -705,7 +672,7 @@ final class Skin extends EntityRenderer<Hunter> {
         // inside neck travel even if both gait samples already say full speed.
         float pace=Mth.lerp(partial,m.gait.oldSprint,m.gait.sprint);
         m.sprintPose=m.headValid?Mth.approach(m.sprintPose,pace,.25f*dt):pace;
-        float sprint=m.sprint=m.sprintPose*u*(1-m.settling)*(1-m.emerge)*(1-m.work)*(1-m.air)*(1-m.force);
+        float sprint=m.sprint=m.sprintPose*u*(1-m.rising)*(1-m.settling)*(1-m.emerge)*(1-m.work)*(1-m.air)*(1-m.force);
         // The first strides after breaking a stare or shouting throw the
         // shoulders forward. A stationary or folded hunter keeps its support.
         if(m.lastPhase!=h.phase()){
@@ -730,7 +697,7 @@ final class Skin extends EntityRenderer<Hunter> {
         m.jawDrive=Stride.ease((fang+4)/5)*Stride.ease((4.7f-biteFrame)/4);
         m.fangClose=Stride.ease((biteFrame+.72f)/1.55f);
         m.bound=Stride.ease(Mth.lerp(partial,m.gait.oldBound,m.gait.bound))
-            *u*(1-m.slope)*(1-m.settling)*(1-m.emerge)*(1-m.work);
+            *u*(1-m.rising)*(1-m.slope)*(1-m.settling)*(1-m.emerge)*(1-m.work);
         if(h.action()!=Hunter.IDLE)m.bound*=1-Stride.ease((t-m.actionStart)/3);
         float flight=sin(2*s-1.03);
         float elapsed=t-m.actionStart;
@@ -801,7 +768,7 @@ final class Skin extends EntityRenderer<Hunter> {
         // go, then drive the shoulders through as the feet stay planted.
         double turnAway=Math.abs(m.release.x)>.25?m.release.x:-.64*h.swingSide();
         double sink=.69*m.bite-.27*m.openBite+.31*slam+.153*m.load+.159*m.heft+.24*hit+.61*m.carry+.264*resistance
-            +wind*(.17+.36*cut)+.119*m.dropLoad+.108*m.rising-.42*vertical;
+            +wind*(.17+.36*cut)-.42*vertical;
         double roll=(R-L)*run*.161+.066*m.turn-.16*wind*h.swingSide()*(1-1.8*cut)
             +.156*charge*m.release.x-.085*m.haul*h.swingSide()-.131*resistance*turnAway;
         double rest=u*(1-run)*(1-m.bite)*(1-cast),lean=(.071*m.shift+.019*m.breathing)*rest;
@@ -840,6 +807,13 @@ final class Skin extends EntityRenderer<Hunter> {
         neck=neck.lerp(v(-.073*wrench,.488-.080*catchLoad+.029*m.breathing,
             -.031+.098*catchLoad-.041*m.heft),m.slot);
         neck=neck.add(.077*spread*wrench,.72*liftRoom,-.075*spread);
+        // Press the chest out first. Leave the hips low while the rear
+        // knees are sliding through the lip of a one-block passage.
+        if(m.slot>0&&h.body()!=Hunter.LOW&&h.entry()!=Hunter.LOW){
+            double uncoil=4*m.slot*(1-m.slot)*(1-m.emerge)*(1-work);
+            neck=neck.add(0,.139*uncoil,.068*uncoil);
+            hip=hip.add(0,-.065*uncoil,0);
+        }
         if(m.drawLoad>0){
             // A shoulder takes the load before the pelvis catches up.
             float front=left<.5f?-1:1;
@@ -848,13 +822,16 @@ final class Skin extends EntityRenderer<Hunter> {
             hip=hip.add(-.026*front*load,.015*load,-.038*load);
             torque-=.12*front*load;
         }
-        // Brake with the hips behind the heels. Transfer weight across
-        // the first wrist, lower the other shoulder and feed the knees back.
-        double transfer=m.dropSide*(m.dropLoad-.71*m.kneel);
-        hip=hip.add(-.104*transfer,-.105*m.dropLoad+.084*m.kneel,-.20*m.dropLoad);
-        neck=neck.add(.094*transfer,-.117*m.dropLoad-.122*m.kneel,.137*m.dropLoad);
-        torque+=.27*transfer;
-        roll-=.146*transfer;
+        // Side-to-side load follows the actual distance travelled. One
+        // shoulder reaches while the opposite hip advances its knee.
+        CrawlMotion floorPose=m.crawl;
+        double crawling=(prowl+.63*m.slot)*(1-m.emerge);
+        double across=floorPose.rock*crawling;
+        double driveLoad=floorPose.drive*crawling;
+        double elbowRoom=.48+.52*spread;
+        hip=hip.add(-.121*across*elbowRoom,.043*driveLoad,.082*across);
+        neck=neck.add(.151*across*elbowRoom,-.069*driveLoad,.087*driveLoad);
+        roll+=.105*across;
         double face=m.workAt.z;
         hip=hip.lerp(v(.038*sin(t*.21),1.26-.31*slam+.20*m.draw,face-2.58+.21*slam-.08*m.draw),work*(1-m.slot));
         neck=neck.lerp(v(0,1.92-.59*slam+.52*m.draw,face-2.10+.33*slam-.33*m.draw),work*(1-m.slot));
@@ -894,9 +871,6 @@ final class Skin extends EntityRenderer<Hunter> {
                 .035+.405*m.drag-.17*m.firstStep),m.emerge);
             torque=Mth.lerp(m.emerge,torque,-.22*catchSide+.39*m.hookSide*drive);
             roll=Mth.lerp(m.emerge,roll,m.hookSide*(.12*catchFloor+.085*drive));
-        }else if(m.press>0){
-            neck=neck.add(.112*m.restSide*m.press,-.26*m.press,.21*m.press);
-            hip=hip.add(-.08*m.restSide*m.press,-.13*m.press,.19*m.press);
         }
         // The hip follows the loaded leg. The shoulder girdle banks into
         // a corner, braking folds the chest, and the free arm trails the turn.
@@ -1062,12 +1036,75 @@ final class Skin extends EntityRenderer<Hunter> {
             torque=Mth.lerp(climb.weight,torque,.28*climb.bias());
             roll=Mth.lerp(climb.weight,roll,-.16*climb.bias());
         }
-        hip=clearance.joint(hip,.24);
+        // At the mouth of a tunnel catch the chest on the first palm.
+        // The rear knee then comes down, the other arm reaches through,
+        // and the shoulder girdle moves into the first pull.
+        float lowering=floorPose.gather*(1-c);
+        if(lowering>0){
+            double a=floorPose.lead,d=floorPose.follow;
+            double catchLoadIn=4*d*(1-d);
+            hip=hip.lerp(v(-.11*floorPose.swing,1.24-.156*a-.09*d-.075*catchLoadIn,
+                -.48-.31*a-.08*d),lowering);
+            neck=neck.lerp(v(.126*floorPose.swing,1.63-.18*a-.12*d-.105*catchLoadIn+.014*m.breathing,
+                .01+.21*a-.13*d),lowering);
+        }
+        // Absorb the last pull at the elbow. Drive the opposite knee
+        // outside the ribs, bring the pelvis over that foot, then extend
+        // the leg. Keep the chin forward until the foot owns the weight.
+        float rising=floorPose.push;
+        if(rising>0){
+            double bend=floorPose.compress,knee=floorPose.knee;
+            double press=floorPose.extend,leg=floorPose.thrust;
+            hip=hip.lerp(v(-.137*floorPose.swing,1.04-.13*bend+.162*knee+.535*leg,
+                -.806+.373*knee+.305*leg),rising);
+            neck=neck.lerp(v(.159*floorPose.swing,1.30-.126*bend+.54*press+.363*leg,
+                .119+.295*knee+.132*press-.222*leg),rising);
+        }
+        torque+=.25*floorPose.swing;
+        roll-=.16*floorPose.swing;
+        if(floorPose.sitBack>0){
+            hip=hip.add(0,0,-.25*floorPose.sitBack);
+            neck=neck.add(0,0,-.32*floorPose.sitBack);
+        }
+        // Let the blow travel from the rib cage into the hips and then
+        // the loose wrists. Planted hands, feet and grip targets stay fixed.
+        HitReaction wound=m.wound;
+        wound.update(h,m,t);
+        if(wound.ribs!=0||wound.hips!=0){
+            float kick=wound.ribs;
+            neck=neck.add(.235*kick*wound.lateral,-.113*kick,.318*kick*wound.forward);
+            hip=hip.add(.068*wound.hips*wound.lateral,-.098*wound.hips,.083*wound.hips*wound.forward);
+            torque+=.48*kick*wound.twist;
+            roll-=.142*kick*wound.twist;
+        }
         float leanIn=Stride.ease(m.stare)*(1-Math.max(m.slot,m.low));
         neck=neck.add(.042*m.restSide*leanIn,-.095*leanIn,.13*leanIn);
+        // The running pose is taller than the collision hull. Absorb the
+        // lost headroom at the knees before solving the shoulders and neck.
+        // Both ends of the spine travel together, leaving the gaze independent.
+        if(m.roof<4&&clearance.horizontal()&&climb.weight==0&&m.bite==0&&!hold&&!fling){
+            // Leave space for the crown during the last running stride,
+            // including when several movement packets arrive together.
+            double ceiling=Math.max(1.34,m.roof-.88+.24*b+.34*lowering*(1-b));
+            double sinkBy=neck.y-ceiling;
+            if(sinkBy>0){
+                hip=hip.add(0,-sinkBy,0);
+                neck=neck.add(0,-sinkBy,0);
+            }
+        }
+        double extraLift=floorPose.riseExcess(hip.y,neck.y,dt);
+        if(extraLift>0){
+            hip=hip.add(0,-extraLift,0);
+            neck=neck.add(0,-extraLift,0);
+        }
+        if(m.slot>0){
+            hip=clearance.guide(hip,m.slot);
+            neck=clearance.guide(neck,m.slot);
+        }
+        hip=clearance.joint(hip,.24);
         neck=clearance.joint(within(hip,neck,1.02),.26);
         Vec3 spine=hip.lerp(neck,.36).add(-.037*m.turn,.049*(run+c),-.043*u);
-        float turn=(float)(torque*(1-m.slot)*(1-m.brace));
+        float turn=(float)(torque*(1-m.slot)*(1-m.brace)+.235*across*elbowRoom+.19*floorPose.swing);
         Rig rig=m.rig;
         limb(rig.hips,hip,spine,turn*.31f);
         // At a tunnel lip the animated spine can already be upright
@@ -1104,6 +1141,8 @@ final class Skin extends EntityRenderer<Hunter> {
             shoulder=shoulder.lerp(neck.add(sign*.514,-.045+.09*pull*sign,-.115*sign*pull),open);
             shoulder=shoulder.lerp(neck.add(.292*sign,-.139+.047*sign*pull,-.05-.134*sign*pull),prowl);
             shoulder=shoulder.lerp(neck.add(.283*sign,-.071+.096*sign*wrench,-.12-.23*sign*wrench),m.slot);
+            double underHand=(sign*across-.8*floorPose.swing*sign)*elbowRoom;
+            if(underHand!=0)shoulder=shoulder.add(0,-.073*underHand,.196*underHand);
             if(climb.wall+climb.weight>0)
                 shoulder=shoulder.lerp(neck.add((.415+(climb.spread(sign)?.093:0)*climb.weight)*sign,sign*.54*roll-.045,-.057-sign*.32*torque),climb.wall+climb.weight);
             Vec3 root=clearance.joint(hip.add(.156*sign,.032*sign*rest-.05*load,.086*swing+.065*sign*m.turn),.18);
@@ -1125,13 +1164,18 @@ final class Skin extends EntityRenderer<Hunter> {
             float reset=0;
             if(m.lower>=0&&m.settling>0){
                 boolean leading=slide>0;
-                float shift=Stride.ease((m.lower-(leading?2:9))/7);
+                float shift=Stride.ease((m.lower-(leading?1:9))/8);
                 float trail=Stride.ease((m.lower-(leading?12:16))/5);
                 double heel=Mth.lerp(shift,leading?-.36:.08,-1.804);
                 if(h.entry()==Hunter.LOW)heel-=1.012*trail;
                 foot=foot.lerp(v(sign*.231,.131,heel),m.settling);
                 reset=.151f*sin(Math.PI*shift);
             }
+            // The knee follows its diagonal wrist. The supporting shin
+            // stays down until the far hand can bear the next step.
+            float takeStep=floorPose.advanceFoot(m,sign);
+            float legDrive=floorPose.legWeight(m,sign);
+            double footLift=4*takeStep*(1-takeStep);
             foot=foot.lerp(v(sign*.29,.16,-.465+.354*swing),m.slope*(1-m.slot));
             // Contact ends at 35 percent of a running cycle. Trail the heel,
             // fold it under the hamstring, drive the knee forward, then sweep
@@ -1154,11 +1198,10 @@ final class Skin extends EntityRenderer<Hunter> {
                 // Use the same distance clock as the opposite palm. The
                 // filtered speed controls the weight shift, never how far
                 // a loaded heel travels relative to the stone.
-                boolean lowPull=TunnelPull.low(h.pullMark());
-                double half=TunnelPull.reach(lowPull);
+                double half=TunnelPull.reach(TunnelPull.low(h.pullMark()));
                 double slideBack=stride<.5?2*stride:1-Stride.ease(2*stride-1);
-                double heel=(lowPull?-2.816:-1.804)+half*(.5-slideBack);
-                foot=foot.lerp(v(sign*(lowPull?.222:.224),foot.y,heel),m.drawLoad*(1-m.emerge)*(1-work));
+                double heel=Mth.lerp(m.slot,-1.804,-2.816)+half*(.5-slideBack);
+                foot=foot.lerp(v(sign*(.224-.002*m.slot),foot.y,heel),m.drawLoad*(1-m.emerge)*(1-work));
             }
             if(m.cornerWeight>0){
                 double outside=sign==m.outside?1:-1;
@@ -1169,18 +1212,15 @@ final class Skin extends EntityRenderer<Hunter> {
             foot=foot.lerp(v(sign*(.39+.1*m.fall),.59+.16*sign-.29*m.fall,
                 -1.62-.23*sign+.63*m.fall),m.air);
             foot=foot.lerp(v(sign*.421,.158,-1.05),Math.min(1,hit));
-            float gather=Stride.ease((m.rim-(sign==m.hookSide?15:21))/10);
-            double march=sin(Math.PI*gather);
             if(m.emerge>0){
                 double from=h.rimHeight()==1?-2.78:-1.82;
-                double to=sign==m.hookSide?.37:-.51;
-                foot=foot.lerp(v(sign*(.22+.15*gather),.14+.36*march,Mth.lerp(gather,from,to)),m.emerge);
-                root=hip.add(.184*sign,0,.096*gather);
+                foot=foot.lerp(v(sign*.22,.14,Mth.lerp(m.drag,from,-1.82)),m.emerge*(1-takeStep));
+                root=root.lerp(hip.add(.184*sign,0,.096*takeStep),m.emerge);
             }
             double height=load*(.35*u+.075*rise+.266*b+.28*c+.22*m.slope)*(1-.48*m.slot)*(1-work);
             height=Mth.lerp(lane,height,speedLift);
             if(m.lower>=0)height=Mth.lerp(m.settling,height,reset);
-            height=Mth.lerp(m.emerge,height,.36*march);
+            height*=1-m.emerge;
             boolean plantFeet=clearance.horizontal()&&m.air<.08f&&m.coil<.16f;
             double leg=length(THIGH)+length(SHIN)-.012;
             if(m.bound>0){
@@ -1202,8 +1242,14 @@ final class Skin extends EntityRenderer<Hunter> {
                 foot=foot.lerp(climb.toe(m.rotation,sign),climb.weight);
                 plantFeet=false;
             }
+            if(legDrive>0){
+                // Apply after the running and pulling targets. Neither
+                // may drag a supporting sole along with the pelvis.
+                foot=foot.lerp(floorPose.strideFoot(m,sign,takeStep),legDrive);
+                height=Mth.lerp(legDrive,height,.36*footLift);
+            }
             if(plantFeet){
-                foot=clearance.pad(foot,false,height);
+                foot=clearance.pad(clearance.trail(foot,sign,m.slot+m.brace),false,height);
                 root=within(foot,root,leg);
             }else{
                 foot=within(root,clearance.joint(foot,.145),leg);
@@ -1229,26 +1275,40 @@ final class Skin extends EntityRenderer<Hunter> {
                 bend=bend.lerp(v(-.19*sign,-.30,1.1),m.cornerWeight*(1-pushOff));
             float fold=m.emerge*Stride.ease((m.rim-14)/6);
             bend=bend.lerp(v(sign*.63,-.35,1),fold);
+            if(legDrive>0)
+                bend=bend.lerp(v(sign*(.21+.52*footLift),-.39,1.11),legDrive);
             if(climb.wall>0)bend=bend.lerp(v(sign*1.2,.51,1.04),climb.wall);
             if(climb.weight>0)bend=bend.lerp(v(sign*1.24,.71,.45+climb.cross),climb.weight);
-            Vec3 knee=fold>0||prowl<1&&m.slot<1?joint(root,foot,bend,THIGH,SHIN):root;
+            Vec3 knee=fold>0||rising>0||prowl<1&&m.slot<1?joint(root,foot,bend,THIGH,SHIN):root;
             if(prowl>0){
-                Vec3 tucked=planar(root,foot,sign*(.253+.386*rear),THIGH,SHIN,false);
-                knee=clearance.joint(knee.lerp(tucked,prowl*(1-fold)),.181);
+                double kneeLoad=prowl*(1-fold)*(1-legDrive*takeStep);
+                double laneWidth=.254+.39*rear;
+                Vec3 tucked=planar(root,foot,sign*laneWidth,THIGH,SHIN,false);
+                // Set the shin down on the tread. On the return stroke
+                // bend it off the floor and advance it beneath the ribs.
+                double bendLoad=m.move*(1-m.settling)*(1-rising)*Stride.lift(stride);
+                double kneeTop=clearance.floor(tucked.z)+.184+.247*bendLoad;
+                Vec3 shin=v(tucked.x,Math.max(tucked.y,kneeTop),tucked.z+.136*bendLoad);
+                knee=knee.lerp(shin,kneeLoad);
             }
             if(m.slot>0){
                 // Keep the heel trailing and lift the knee on recovery. A
                 // fixed-length construction from the planted foot moves the
                 // hip socket fore and aft as the leg draws underneath it.
                 double high=.555+.176*load+.074*swing-.16*rear+.21*liftRoom;
+                // Leave room for the rotated corners of the shin. A high
+                // knee with the toes flat can span both floor and ceiling.
+                high=Mth.lerp(Stride.ease(m.slot*1.6f),high,Math.min(high,.645+.21*liftRoom));
                 double kneeX=sign*(.236+rear*(.468+.09*load));
                 double shin=length(SHIN),thigh=length(THIGH);
                 double z=foot.z+alongBone(shin,high-foot.y,kneeX-foot.x);
                 double seat=z+alongBone(thigh,high-hip.y,kneeX-sign*.213);
                 Vec3 socket=v(sign*.213,hip.y,Mth.clamp(seat,hip.z-.29,hip.z+.23));
-                root=clearance.joint(root.lerp(socket,m.slot*(1-fold)),.174);
-                knee=clearance.joint(knee.lerp(v(kneeX,high,z),m.slot*(1-fold)),.182);
+                root=clearance.joint(clearance.trail(root.lerp(socket,m.slot*(1-fold)),sign,m.slot),.174);
+                knee=knee.lerp(v(kneeX,high,z),m.slot*(1-fold));
             }
+            if(prowl>0||m.slot>0)
+                knee=clearance.joint(clearance.trail(knee,sign,m.slot+m.brace,foot,m.slot),.182);
             limb(rig.thigh[i],knee,root,0);
             limb(rig.shin[i],foot,knee,0);
             paw(foot,i,rig.foot[i]);
@@ -1313,6 +1373,8 @@ final class Skin extends EntityRenderer<Hunter> {
         skull=skull.add(0,.087*m.snapOpen*(1-m.slot),.18*m.snapDrive-.08*m.snapOpen);
         if(climb.wall>0)skull=skull.lerp(neck.add(.032*pull,.245,.428),climb.wall);
         if(climb.weight>0)skull=skull.lerp(climb.skull(m.rotation,neck),climb.weight);
+        if(wound.head!=0)skull=skull.add(.064*wound.head*wound.lateral,
+            -.051*wound.head,.104*wound.head*wound.forward);
         // The stair mesh raises the feet in discrete treads. Carry the
         // head on a short world-space suspension while the shoulders rise.
         // Bound neck travel and reset for teleports, grabs and surface changes.
@@ -1323,13 +1385,13 @@ final class Skin extends EntityRenderer<Hunter> {
         float step=h.grade()!=0||Math.abs(m.pos.y-h.yo)>.014?1:m.slope;
         m.stepWeight=carryHead?Math.max(step,Mth.approach(m.stepWeight,step,.110f*dt)):0;
         skull=m.head.suspend(skull,neck,target,m.stepWeight,dt,carryHead);
-        boolean drawn=false;
         matrix.pushPose();matrix.translate(skull.x,skull.y,skull.z);
         m.headTilt=(1-.94f*m.slot)*Mth.clamp(m.tilt+.028f*m.breathing
             +(.175f+.099f*(walking+sprint))*m.jerk+.061f*(walking+sprint)*sin(s-1.06),-.7853982f,.7853982f);
         m.headTilt=Mth.lerp(leanWeight,m.headTilt,-.31f*Math.signum(peek)+.016f*m.shift);
         if(m.action==Hunter.MAUL)m.headTilt=Mth.lerp(m.force,m.headTilt,h.swingSide()*(.71f-.29f*m.follow));
         m.headTilt+=m.slot*(.095f*cant+.066f*m.restSide+.102f*m.jerk);
+        if(wound.head!=0)m.headTilt=Mth.clamp(m.headTilt-.36f*wound.head*wound.twist,-.7853982f,.7853982f);
         m.headYaw=(1-.86f*m.slot)*Mth.clamp(m.neckYaw+.134f*m.jerk+.023f*run*sin(s)+.17f*sniff*sin(t*.23)+(.54f*listen-.18f*m.listenShift+.108f*m.listenCheck)*m.earSide,-2.0943952f,2.0943952f);
         // Lift the upper jaw and project the throat as it opens. Looking
         // down from full height must not drive the lower jaw into the ribs.
@@ -1346,6 +1408,7 @@ final class Skin extends EntityRenderer<Hunter> {
         gape=Math.max(gape,m.voice)*(1-.54f*m.brace);
         float snarl=.188f+.041f*m.breathing+.087f*m.voice+.037f*(float)catchLoad;
         gape=Mth.lerp(m.slot,gape,snarl);
+        gape=Math.max(gape,.72f*wound.head);
         if(through>0)gape=Math.max(gape,through*(.91f-.29f*m.slot));
         gape=Mth.lerp(m.bite,gape,Math.max(m.voice*(1-m.chomp),.014f+1.215f*m.openBite));
         if(m.action==Hunter.SNAP)gape=.036f+(.83f-.49f*m.slot)*m.snapOpen+.06f*(1-m.snapDrive);
@@ -1371,8 +1434,6 @@ final class Skin extends EntityRenderer<Hunter> {
         if(m.headValid&&m.action==Hunter.IDLE&&dt<3)
             gape=Math.min(gape,m.jaw+.102f*dt);
         var skullMatrix=matrix.last().pose();
-        // Close the jaw, tuck the fringe and straighten the neck in a
-        // squeeze. Even the last, axis-aligned pose uses the full skull.
         if(m.bite>0&&bt>=Hunter.CLASP){
             // Bring the actual palate, hinge and tooth cutouts through the
             // first-person near plane. Only the victim's grip steers the view.
@@ -1383,13 +1444,12 @@ final class Skin extends EntityRenderer<Hunter> {
             m.head.turn(0,bitePitch,rollBite,dt,false,true,0,0,0,0);
             skullMatrix.rotation(m.rotation).rotateX(bitePitch).rotateZ(rollBite).setTranslation(bx,by,bz);
         }else face(m,skullMatrix,m.headYaw,chinPitch,true);
-        // Constrain the transition from the last valid pose BEFORE checking
-        // stone. Never interpolate through a block after the collision pass.
+        boolean heldBite=m.bite>0&&bt>=Hunter.CLASP;
         boolean continuous=m.headValid&&dt<3&&bt<Hunter.CLASP&&m.bite<.1&&
             (m.leaping<.1||m.cornerWeight>.9&&m.leaping<.82);
         if(continuous){
             float travel=carryHead?(float)(m.pos.y-m.renderLevel+m.solvedHead.m31()):0;
-            m.head.limit(skullMatrix,m.solvedHead,dt,travel,carryHead||m.emerge>0);
+            m.head.limit(skullMatrix,m.animatedHead,dt,travel,carryHead||m.emerge>0);
         }
         boolean freeNeck=bt<0&&m.leaping<.1&&m.feeding<.1&&!hold&&!fling&&leanWeight<.1;
         if(freeNeck){
@@ -1399,117 +1459,54 @@ final class Skin extends EntityRenderer<Hunter> {
             var limited=m.rotation.transform(m.look.set((float)point.x,(float)point.y-.5f,(float)point.z));
             skullMatrix.setTranslation(limited.x,limited.y+.5f,limited.z);
         }
-        m.inverse.set(skullMatrix);
-        for(int attempt=0;attempt<9;attempt++){
-            m.fitPass=attempt;
-            skullMatrix.set(m.inverse);
-            if(attempt>=1)gape*=.48f;
-            if(attempt==3&&continuous){
-                // Reuse the previous rotation at the current hinge.
-                // Replaying the old height would freeze the head until
-                // the next clear frame, then jump a full stride.
-                float x=skullMatrix.m30(),y=skullMatrix.m31(),z=skullMatrix.m32();
-                skullMatrix.set(m.solvedHead).setTranslation(x,y,z);
-            }
-            else if(attempt>=3){
-                float x=skullMatrix.m30(),y=skullMatrix.m31(),z=skullMatrix.m32();
-                // Try fitting the current gaze against the whole room first.
-                // Resetting to torso yaw here caused quarter turns in one frame.
-                if(!continuous||attempt>=5)skullMatrix.rotation(m.rotation).setTranslation(x,y,z);
-                if(attempt>=5){
-                    double heading=Math.atan2(skullMatrix.m20(),skullMatrix.m22());
-                    skullMatrix.rotationY((float)(Math.rint(heading/(Math.PI/2))*Math.PI/2));
-                    if(h.side()==Direction.UP)skullMatrix.rotateZ((float)Math.PI);
-                    if(attempt==6)skullMatrix.rotateY(1.5707963f);
-                    if(attempt>=7)skullMatrix.rotateX(attempt==7?1.5707963f:-1.5707963f);
-                    skullMatrix.setTranslation(x,y,z);
-                }
-            }
-            clearance.beginRigid();
-            float fall=attempt>0?1.55f:Mth.lerp(m.slot,.16f-.8f*gape+.095f*run+.045f*sin(t*.23)+.91f*c,1.55f);
-            head(gape,fall,null,h,m);
-            if(!(attempt<4?clearance.fitHead(skullMatrix):clearance.fitRigid(skullMatrix)))continue;
-            if(m.sight!=null&&attempt<3&&bt<Hunter.CLASP){
-                // If a floor or lintel slid the whole skull, aim again from
-                // that corrected position. Bound this refinement to two passes.
-                boolean fits=true;
-                for(int pass=0;pass<2;pass++){
-                    if(pass==0&&skullMatrix.m30()==m.inverse.m30()&&skullMatrix.m31()==m.inverse.m31()&&
-                        skullMatrix.m32()==m.inverse.m32())break;
-                    face(m,skullMatrix,0,0,false);
-                    if(continuous)m.head.limitTurn(skullMatrix,m.solvedHead,dt);
-                    clearance.beginRigid();head(gape,fall,null,h,m);
-                    if(!(attempt<4?clearance.fitHead(skullMatrix):clearance.fitRigid(skullMatrix))){fits=false;break;}
-                }
-                if(!fits)continue;
-            }
-            // Test the actual fitted jaw and teeth against both torso boxes.
-            // Move the entire hinge assembly. Recheck nearby voxels after
-            // every correction, then try a smaller gape if the roof wins.
+        float fall=Mth.lerp(m.slot,.16f-.8f*gape+.095f*run+.045f*sin(t*.23)+.91f*c,1.55f);
+        // Keep the original gaze, hinge and neck attachment. Stone can
+        // encourage a tuck, but never chooses a new pose or shuts the jaw.
+        rig.mouth(skullMatrix,gape);
+        for(int pass=0;pass<2&&!rig.clearJaw();pass++){
+            if(climb.weight<.1f||!rig.liftOverLip(skullMatrix,climb.forward()))
+                rig.liftJaw(skullMatrix,carryHead||hold||fling||m.cornerWeight>.1?m.rotation:null,carryHead);
             rig.mouth(skullMatrix,gape);
-            boolean fitsRoom=true;
-            for(int pass=0;pass<4&&!rig.clearJaw();pass++){
-                // Keep the chin on a consistent separation axis during a lift.
-                // A change of axis at arm's length would jerk the captive's view.
-                if(climb.weight<.1f||pass>=2||!rig.liftOverLip(skullMatrix,climb.forward()))
-                    rig.liftJaw(skullMatrix,(carryHead||hold||fling||m.cornerWeight>.1)&&pass<2?m.rotation:null,carryHead);
-                if(m.sight!=null&&attempt<3&&bt<Hunter.CLASP){
-                    face(m,skullMatrix,0,0,false);
-                    if(continuous)m.head.limitTurn(skullMatrix,m.solvedHead,dt);
-                }
-                clearance.beginRigid();head(gape,fall,null,h,m);
-                if(!(attempt<4?clearance.fitHead(skullMatrix):clearance.fitRigid(skullMatrix))){fitsRoom=false;break;}
-                rig.mouth(skullMatrix,gape);
-            }
-            if(!fitsRoom)continue;
-            if(freeNeck&&attempt<4){
-                Vec3 delta=local(m,skullMatrix.m30(),skullMatrix.m31(),skullMatrix.m32()).subtract(neck);
-                // With the jaw tucked, allow a little extra neck travel
-                // before giving up the gaze for a rigid corridor pose.
-                if(delta.y>(attempt>=2?.59:.51)||delta.lengthSqr()>.84*.84)continue;
-            }
-            if(!rig.clearJaw()&&!rig.makeRoom(clearance))continue;
-            if(continuous&&freeNeck&&m.lastFeet!=null)
-                smoothContact(h,m,skullMatrix,gape,fall,neck,climb.weight>0||climb.wall>0,carryHead);
-            m.lastFeet=m.pos;m.solvedHead.set(skullMatrix);m.headValid=true;
-            drawn=true;
-            // Project the perceived player's interpolated eyes into the constrained
-            // skull frame. This also works when the creature is inverted.
-            var player=h.gazeId()<0?null:h.level().getEntity(h.gazeId());
-            float x=0,y=0;
-            if(player instanceof net.minecraft.world.entity.player.Player&&player.isAlive()){
-                Vec3 ray=m.sight!=null?m.sight:player.getEyePosition(partial).subtract(m.pos);
-                var gaze=m.inverse.set(skullMatrix).invert().transformPosition(m.look.set((float)ray.x,(float)ray.y,(float)ray.z));
-                float forward=Math.max(.12f,gaze.z-.3333f);
-                float distance=(float)Math.hypot(gaze.y-SOCKET_Y,forward);
-                if(m.sight!=null)m.aimError=(float)Math.toDegrees(Math.atan2(Math.hypot(gaze.x,gaze.y-SOCKET_Y),gaze.z-.3343f));
-                x=Mth.clamp(gaze.x/distance*.072f,-PAN,PAN);
-                y=Mth.clamp((float)Math.atan2(gaze.y-SOCKET_Y,forward)*.082f,-TILT,TILT);
-            }
-            float follow=damp(dt,m.sight!=null?2.26f:1.3f);
-            m.gazeX=Mth.lerp(follow,m.gazeX,x);m.gazeY=Mth.lerp(follow,m.gazeY,y);
-            outer.pushPose();outer.mulPose(skullMatrix);
-            for(int side:SIDES)eye(outer.last(),side*SOCKET_X+m.gazeX,SOCKET_Y+m.gazeY);
-            outer.popPose();
-            m.renderLevel=m.pos.y+skullMatrix.m31();
-            if(hold)GripView.eyes(h,skullMatrix.m31()+SOCKET_Y*skullMatrix.m11()+.3343*skullMatrix.m21());
-            m.jaw=gape;
-            head(gape,fall,source,h,m);
-            break;
         }
+        // The original animation owns the spine, shoulders and neck root.
+        // Sample the head once, then damp only its response to nearby rock.
+        // Neither the next animation frame nor the torso sees that response.
+        m.animatedHead.set(skullMatrix);
+        if(heldBite)m.look.zero();
+        else{
+            head(gape,fall,null,h,m);
+            clearance.headOffset(m.look);
+        }
+        m.head.contact(m.look,m.look.lengthSquared()>0?rig.jawSpace():0,dt,!m.headValid||dt>=3||heldBite);
+        rig.limitNudge(m.look);
+        skullMatrix.translateLocal(m.look.x,m.look.y,m.look.z);
+        rig.mouth(skullMatrix,gape);
+        m.solvedHead.set(skullMatrix);m.headValid=true;
+        // Project the perceived player's interpolated eyes into the constrained
+        // skull frame. This also works when the creature is inverted.
+        var player=h.gazeId()<0?null:h.level().getEntity(h.gazeId());
+        float x=0,y=0;
+        if(player instanceof net.minecraft.world.entity.player.Player&&player.isAlive()){
+            Vec3 ray=m.sight!=null?m.sight:player.getEyePosition(partial).subtract(m.pos);
+            var gaze=m.inverse.set(skullMatrix).invert().transformPosition(m.look.set((float)ray.x,(float)ray.y,(float)ray.z));
+            float forward=Math.max(.12f,gaze.z-.3333f);
+            float distance=(float)Math.hypot(gaze.y-SOCKET_Y,forward);
+            if(m.sight!=null)m.aimError=(float)Math.toDegrees(Math.atan2(Math.hypot(gaze.x,gaze.y-SOCKET_Y),gaze.z-.3343f));
+            x=Mth.clamp(gaze.x/distance*.072f,-PAN,PAN);
+            y=Mth.clamp((float)Math.atan2(gaze.y-SOCKET_Y,forward)*.082f,-TILT,TILT);
+        }
+        float follow=damp(dt,m.sight!=null?2.26f:1.3f);
+        m.gazeX=Mth.lerp(follow,m.gazeX,x);m.gazeY=Mth.lerp(follow,m.gazeY,y);
+        m.renderLevel=m.pos.y+skullMatrix.m31();
+        if(hold)GripView.eyes(h,skullMatrix.m31()+SOCKET_Y*skullMatrix.m11()+.3343*skullMatrix.m21());
+        m.jaw=gape;m.fringe=fall;
         matrix.popPose();
-        // Rebuild the nape from the final skull, including clearance, gaze,
-        // and jaw corrections. No geometry is emitted from a previous frame.
+        // Keep the original nape between the spine and the back of the skull.
         var fixedHead=rig.skull.pose;
-        // The attachment belongs to the fitted back of the skull,
-        // independent of where the spine was aiming before clearance.
         Vec3 base=local(m,fixedHead.m30()-.225f*fixedHead.m20(),
             fixedHead.m31()-.225f*fixedHead.m21(),fixedHead.m32()-.225f*fixedHead.m22());
         limb(rig.neck,neck,base,0);
-        if(!drawn)m.headValid=false;
         rig.throat(clearance);
-        buffer=source.getBuffer(RenderType.entitySolid(HIDE));
-        draw(rig.hips);draw(rig.chest);if(rig.braceNeck)draw(rig.collar);if(rig.extended)draw(rig.nape);draw(rig.neck);
         for(int i=0;i<2;i++){
             rig.chain(rig.hips,rig.thigh[i],rig.shin[i],rig.foot[i],clearance);
             attachPad(m,rig.shin[i],rig.foot[i],i);
@@ -1517,53 +1514,42 @@ final class Skin extends EntityRenderer<Hunter> {
                 rig.chain(rig.chest,rig.upper[i],rig.fore[i],rig.palm[i],clearance);
                 attachPad(m,rig.fore[i],rig.palm[i],i+2);
             }
+        }
+    }
+    private void drawPose(Hunter h,Motion m,Vec3 pos,PoseStack stack,MultiBufferSource source,int packed){
+        Rig rig=m.rig;
+        outer=stack;light=packed;overlay=OverlayTexture.pack(0,h.hurtTime>0||h.deathTime>0);
+        boolean shifted=!m.pos.equals(pos);
+        if(shifted){
+            stack.pushPose();
+            stack.translate(m.pos.x-pos.x,m.pos.y-pos.y,m.pos.z-pos.z);
+        }
+        buffer=source.getBuffer(RenderType.entitySolid(HIDE));
+        if(m.headValid){
+            outer.pushPose();outer.mulPose(m.solvedHead);
+            for(int side:SIDES)eye(outer.last(),side*SOCKET_X+m.gazeX,SOCKET_Y+m.gazeY);
+            outer.popPose();
+            matrix.pushPose();matrix.last().pose().set(m.solvedHead);
+            head(m.jaw,m.fringe,source,h,m);
+            matrix.popPose();
+            buffer=source.getBuffer(RenderType.entitySolid(HIDE));
+        }
+        draw(rig.hips);draw(rig.chest);if(rig.braceNeck)draw(rig.collar);if(rig.extended)draw(rig.nape);draw(rig.neck);
+        for(int i=0;i<2;i++){
             draw(rig.thigh[i]);draw(rig.shin[i]);draw(rig.upper[i]);draw(rig.fore[i]);
         }
         buffer=source.getBuffer(RenderType.entityCutoutNoCull(HIDE));
         for(int i=0;i<2;i++){
             drawPad(rig.foot[i],i);drawPad(rig.palm[i],i+2);
         }
+        m.wound.arrows.draw(h,rig,m.clock,stack,source,packed,entityRenderDispatcher);
+        if(shifted)stack.popPose();
+        buffer=null;outer=null;
         if(Rig.VERIFY){
-            if(!drawn&&(Rig.missing<6||Rig.missing%50==0))System.out.println("VORAX MISSING "+m.pos+" body "+h.body()+" action "+h.action());
-            rig.verify(drawn);
+            if(!m.headValid&&(Rig.missing<6||Rig.missing%50==0))System.out.println("VORAX MISSING "+m.pos+" body "+h.body()+" action "+h.action());
+            rig.verify(m.headValid);
         }
     }
-    // An opening jaw can change the limiting contact from the rock
-    // to the chest. Limit that correction as well as the initial pose.
-    // Always test the whole interpolated skull again before accepting it.
-    private void smoothContact(Hunter h,Motion m,Matrix4f head,float gape,float fall,Vec3 neck,boolean climbing,boolean walk){
-        float x=m.solvedHead.m30(),y=m.solvedHead.m31(),z=m.solvedHead.m32();
-        // While on the face the whole body travels faster than
-        // the suspension limit. Dampen relative to the climbing
-        // spine until the hands have transferred to fixed rock.
-        float fixed=climbing?m.climb.weight:0;
-        if(fixed>0){
-            x+=fixed*(float)(m.lastFeet.x-m.pos.x);
-            z+=fixed*(float)(m.lastFeet.z-m.pos.z);
-        }
-        y+=(walk?1:fixed)*(float)(m.lastFeet.y-m.pos.y);
-        float dx=head.m30()-x,dy=head.m31()-y,dz=head.m32()-z;
-        float distance=(float)Math.sqrt(dx*dx+dy*dy+dz*dz);
-        float travel=(climbing?Mth.lerp(fixed,.255f,.205f):walk?.17f:.30f)*m.dt;
-        if(distance<=travel+.001f&&m.fitPass<5)return;
-        m.inverse.set(head);
-        float step=Math.min(1,travel/Math.max(.00001f,distance));
-        head.setTranslation(x+step*dx,y+step*dy,z+step*dz);
-        if(m.sight!=null)face(m,head,0,0,false);
-        m.head.limitTurn(head,m.solvedHead,m.dt);
-        clearance.beginRigid();head(gape,fall,null,h,m);
-        if(clearance.fitHead(head)){
-            dx=head.m30()-x;dy=head.m31()-y;dz=head.m32()-z;
-            if(dx*dx+dy*dy+dz*dz<=Math.max(distance*distance,travel*travel)+.0001f&&
-               local(m,head.m30(),head.m31(),head.m32()).distanceToSqr(neck)<.84*.84){
-                m.rig.mouth(head,gape);
-                if(m.rig.clearJaw()||climbing&&m.rig.makeRoom(clearance))return;
-            }
-        }
-        head.set(m.inverse);
-        m.rig.mouth(head,gape);
-    }
-
     // Jaw clearance can move the chest after ordinary arm IK. During a
     // load-bearing stroke solve from the fixed palm back to that final
     // shoulder. If a candidate touches rock or loses a joint, try bending
@@ -1715,12 +1701,13 @@ final class Skin extends EntityRenderer<Hunter> {
     }
     private void head(float gape,float fall,MultiBufferSource source,Hunter h,Motion motion){
         boolean measure=source==null;
+        if(measure)clearance.beginSkull();
         fixed(HEAD,measure);
         matrix.pushPose();matrix.translate(0,-2/12.,7/12.);
         fixed(MUZZLE,measure);
         if(Rig.VERIFY&&!measure)motion.rig.snout.set(matrix.last().pose());
         if(!measure)buffer=source.getBuffer(RenderType.entityCutoutNoCull(HIDE));
-        teeth(true,measure);
+        if(!measure)teeth(true,false);
         if(!measure)buffer=source.getBuffer(RenderType.entitySolid(HIDE));
         matrix.popPose();
         matrix.pushPose();matrix.translate(0,-1/12.,10/12.);
@@ -1732,7 +1719,7 @@ final class Skin extends EntityRenderer<Hunter> {
         fixed(MOUTH,measure);
         if(Rig.VERIFY&&!measure)motion.rig.hinge.set(matrix.last().pose());
         if(!measure)buffer=source.getBuffer(RenderType.entityCutoutNoCull(HIDE));
-        throatTeeth(measure);
+        if(!measure)throatTeeth(false);
         if(!measure)buffer=source.getBuffer(RenderType.entitySolid(HIDE));
         matrix.popPose();
         matrix.mulPose(Axis.XP.rotation(gape*.5f));matrix.translate(0,-1/12.,5.5/12.);
@@ -1742,7 +1729,8 @@ final class Skin extends EntityRenderer<Hunter> {
         // Two short cutouts under the chin use the same lighting as the skin. They
         // trail the jaw and are part of the same rigid clearance calculation.
         if(!measure)buffer=source.getBuffer(RenderType.entityCutoutNoCull(HIDE));
-        teeth(false,measure);
+        if(measure){matrix.popPose();return;}
+        teeth(false,false);
         matrix.translate(0,-.6/12.,4.25/12.);
         matrix.mulPose(Axis.XP.rotation(fall));matrix.translate(0,-2/12.,0);
         fixed(FRINGE,measure);
@@ -1978,12 +1966,14 @@ final class Skin extends EntityRenderer<Hunter> {
                 pitchTarget=Mth.lerp((float)push,pitchTarget,-.38f);
             }
         }
+        if(m.wound.hands!=0){
+            double recoil=m.wound.hands*(1+.45*sign*m.wound.twist);
+            hanging=hanging.add(.135*sign*recoil,.29*recoil,-.26*recoil*m.wound.forward);
+        }
         Vec3 reach=v(sign*(width+.166*lift),PLANT+lift*(.395-.056*c+.19*Math.abs(m.grade)),
             .568+.546*c+sweep*(.682-.068*c)+.081*m.grade);
-        double pushOff=m.press*(1-m.emerge)*(sign==m.restSide?1:Stride.ease((m.duck-.52f)/.34f));
-        load=Math.max(load,pushOff);
+        float post=m.crawl.post(sign);
         Vec3 hand=hanging.lerp(reach,load);
-        hand=hand.lerp(v(sign*.625,PLANT,1.17-.77*(1-m.duck)),pushOff);
         // In a two-high squeeze the knuckles haul the chest along the floor.
         // The opposite arm starts its recovery only after the catch.
         hand=hand.lerp(v(sign*(.271+.397*room),PLANT+.179*lift,1.511+.499*sweep-.17*room),rail);
@@ -1994,13 +1984,15 @@ final class Skin extends EntityRenderer<Hunter> {
         if(m.drawLoad>0){
             // During support the local reach shortens by exactly the
             // distance the body covers. Only the unloaded palm travels.
-            boolean lowPull=h.pullMark()!=0?TunnelPull.low(h.pullMark()):m.slot>.5;
             float returnArc=Stride.ease(2*p-1);
             float rise=4*returnArc*(1-returnArc);
             double draw=p<.5f?2*p:1-returnArc;
-            double z=TunnelPull.front(lowPull)-TunnelPull.reach(lowPull)*draw;
-            Vec3 planted=v(sign*((lowPull?.28-.047*rise:.271)+room*(.397+.084*rise)),
-                PLANT+rise*(lowPull?.163:.179),z-(lowPull?.26:.17)*room);
+            // A change of pull spacing is immediate on the server. The
+            // forearm and heel must unfold with the shoulders on screen.
+            double z=Mth.lerp(m.slot,TunnelPull.front(false)-TunnelPull.reach(false)*draw,
+                TunnelPull.front(true)-TunnelPull.reach(true)*draw);
+            Vec3 planted=v(sign*(.271+m.slot*(.009-.047*rise)+room*(.397+.084*rise)),
+                PLANT+rise*(.179-.016*m.slot),z-(.17+.09*m.slot)*room);
             float w=m.drawLoad*(1-m.emerge)*(1-m.work);
             hand=hand.lerp(planted,w);
             lift=Mth.lerp(w,lift,rise);
@@ -2010,14 +2002,24 @@ final class Skin extends EntityRenderer<Hunter> {
             // compression. A later catch leaves one arm free to reach.
             float catchAt=h.catchTick(sign);
             float reachTime=Stride.ease((m.lower-(catchAt-8))/8);
-            float set=Stride.ease((m.lower-catchAt+3)/3);
+            float set=Stride.ease((m.lower-catchAt+1.8f)/2);
             double arch=sin(Math.PI*reachTime);
             double reachZ=Stride.catchReach(h,sign);
-            double y=PLANT+.38*(1-reachTime)+.24*arch;
-            Vec3 catchPose=v(sign*(.28+.16*(1-reachTime)),y,.28+(reachZ-.28)*reachTime);
-            hand=hand.lerp(catchPose,m.settling);
-            load=Mth.lerp(m.settling,load,set);
-            lift*=1-m.settling;
+            double y=PLANT+.52*(1-reachTime)+.135*arch;
+            Vec3 catchPose=v(sign*(.28+.20*(1-reachTime)),y,.44+(reachZ-.44)*reachTime);
+            catchPose=m.crawl.catchPoint(m,i,catchPose,m.lower-catchAt);
+            float carrying=m.settling*(1-Stride.ease((m.lower-catchAt-3)/3));
+            hand=hand.lerp(catchPose,carrying);
+            load=Mth.lerp(carrying,load,set);
+            lift*=1-carrying;
+        }
+        // The hand that stays behind uses a fixed point on the floor.
+        // Straighten the other arm before returning it to the running arc.
+        if(m.crawl.push>0){
+            float releaseArm=m.crawl.push*(1-post);
+            hand=hand.lerp(hanging.add(.106*sign,.18,-.57),releaseArm);
+            load*=1-releaseArm;
+            rail*=1-m.crawl.push;
         }
         hand=hand.lerp(v(sign*.495,PLANT,.36),m.coil);
         hand=hand.lerp(v(sign*.62,PLANT,.942),m.impact);
@@ -2103,6 +2105,12 @@ final class Skin extends EntityRenderer<Hunter> {
         if(quiet)catchUp=.265f+.41f*(float)load;
         catchUp=Mth.lerp(m.feeding,catchUp,.76f);
         catchUp=Mth.lerp(mobile,catchUp,.65f+.69f*m.armPace);
+        // Fold the running arm beside the ribs before the fingers reach
+        // the near corner. Keep the planted hand and wall grip independent.
+        if(m.drawIn[i]>0&&h.action()==Hunter.IDLE&&m.emerge==0&&m.catchWall==0&&m.air==0){
+            double tuck=m.drawIn[i]*(1-load)*(1-work)*(1-post);
+            if(sign*hand.x>.255)hand=hand.add((sign*.255-hand.x)*tuck,0,0);
+        }
         if(m.loose[i]!=null){
             double step=Mth.lerp(mobile,quiet?.106:.213,.125+.44*m.armPace)*m.dt;
             // A support wrist has already been solved against the actual
@@ -2110,6 +2118,17 @@ final class Skin extends EntityRenderer<Hunter> {
             Vec3 smooth=m.loose[i].lerp(hand,Mth.lerp(m.drawLoad,damp(m.dt,catchUp),1f));
             hand=work>.01||m.bite>.01||Hunter.isStrike(m.action)||m.carry>.01||m.action==Hunter.RELEASE||
                 m.rim>=0||m.lower>=0||m.air>.01||m.slot>.01||rail>.01?smooth:within(m.loose[i],smooth,step);
+            if(m.slot>.01&&m.slot<1&&m.action==Hunter.IDLE&&m.emerge==0&&m.lower<0)
+                hand=within(m.loose[i],hand,.43*m.dt);
+        }
+        hand=m.crawl.supportPoint(m,i,hand,post);
+        if(m.settling>0&&m.lower>=h.catchTick(sign)){
+            float anchor=m.settling*(1-Stride.ease((m.lower-h.catchTick(sign)-3)/3));
+            hand=hand.lerp(m.crawl.catchPoint(m,i,hand,0),anchor);
+        }
+        if(post>0){
+            load=Math.max(load,post);
+            lift*=1-post;
         }
         hand=hand.lerp(blow,work*m.slam);
         float hook=0;
@@ -2217,10 +2236,10 @@ final class Skin extends EntityRenderer<Hunter> {
         boolean planted=latch==0&&hook<.025&&clearance.horizontal()&&load>.76&&work<.01&&m.air<.06&&!Hunter.isStrike(m.action)&&m.action!=Hunter.BITE&&m.action!=Hunter.HOLD;
         if((planted||latch==0&&load>.28&&clearance.horizontal()&&hook<.025&&h.action()==Hunter.IDLE)&&work<.01){
             double limit=Stride.ease((float)((m.slot-.51)/.4));
-            if(h.pullMark()!=0&&!TunnelPull.low(h.pullMark()))limit=0;
             double narrow=Stride.ease((float)((rail-.51)/.4));
             hand=hand.lerp(v(Mth.clamp(hand.x,-.29-.5*room,.29+.5*room),hand.y,Mth.clamp(hand.z,1.41-.26*room,2.16)),limit);
             hand=hand.lerp(v(Mth.clamp(hand.x,-.281-.5*room,.281+.5*room),hand.y,Mth.clamp(hand.z,1.0-.17*room,2.035)),narrow);
+            hand=clearance.reach(hand,(1-post)*(1-m.emerge));
             Vec3 floor=clearance.pad(hand,true,lift*(.352-.189*m.slot-.173*rail+.16*m.slope));
             hand=planted?floor:clearance.joint(hand,.19).lerp(floor,Stride.ease((float)((load-.28)/.48)));
         }else{
@@ -2243,6 +2262,10 @@ final class Skin extends EntityRenderer<Hunter> {
         if(hook<.01&&work<.01&&m.settling<.01)
             pitches[i+2]=Mth.approach(m.wristPitch[i],pitches[i+2],m.dt*(quiet?.095f:.25f));
         pitches[i+2]=Mth.lerp(mobile*(1-(float)load),pitches[i+2],pitchTarget);
+        // Uncurl the fingers before the palm lands. A vertical claw can
+        // otherwise push the wrist up until the very last frame of contact.
+        if(m.lower>=0)pitches[i+2]*=1-m.settling*Stride.ease((m.lower-h.catchTick(sign)+6)/5);
+        pitches[i+2]*=1-post;
         pitches[i+2]=Mth.lerp(m.bound,pitches[i+2],knucklePitch);
         pitches[i+2]=Mth.lerp(vault,pitches[i+2],(.29f+.24f*m.fall+.34f*(1-liftArm)-.07f*armLead)*(1-brace));
         pitches[i+2]*=(1-wall)*(1-clingLoad);
@@ -2270,6 +2293,9 @@ final class Skin extends EntityRenderer<Hunter> {
         pole=pole.lerp(v(sign*(.61+.24*hooked+.12*sign*m.shiver),
             -.21-.21*hooked+.14*drive,-1.18+.14*hooked),mobile*(1-load));
         pole=pole.lerp(v(.07*sign,-1,-.16),Math.max(rail,m.slot));
+        // An elbow bearing the rib cage folds behind its palm. As the
+        // shoulder rises the angle opens without changing the bone lengths.
+        pole=pole.lerp(v(sign*(.36+.58*room),-.54+.58*m.crawl.extend,-1.27),post);
         pole=pole.lerp(v(sign*(.84-.39*m.hoist),-1,-.55),m.bite);
         pole=pole.lerp(v(sign*.87,.19-1.28*extend,-1.13+.55*extend),m.bound);
         if(m.cornerWeight>0&&leading)
@@ -2316,7 +2342,8 @@ final class Skin extends EntityRenderer<Hunter> {
             // A forearm straddling the entrance must clear the edge with
             // its whole cross section. Blending two bent elbows can leave
             // the wrist ahead of the bone. Reconstruct from the caught palm.
-            float lane=Stride.ease((m.lower-h.catchTick(sign)+4)/3)*m.settling;
+            float lane=Stride.ease((m.lower-h.catchTick(sign)+4)/3)*m.settling*
+                (1-Stride.ease((m.lower-h.catchTick(sign)-3)/3));
             if(lane>0){
                 double fore=length(FOREARM),upper=length(ARM);
                 double chest=Mth.clamp(root.y,.32,1.82);

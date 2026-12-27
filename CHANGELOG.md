@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.3](https://github.com/lexo07/Vorax/releases/tag/v1.3)
+
+### Features
+
+- Arrows now stick in Vorax and move with the body part they hit.
+- Added directional hit reactions for melee attacks and projectiles.
+- Vorax starts ducking before reaching low ceilings and shortens its stride as it enters a tunnel.
+- Reworked the transition out of a crawl. Vorax plants one hand, steps forward with the opposite foot and pushes off into a run.
+
+### Bug Fixes
+
+- Fixed Vorax's head snapping away from its neck near walls and ledges.
+- Fixed Vorax stopping mid-chase to switch between running, crouching and crawling.
+- Fixed the head clipping through low ceilings and the torso jerking up or down around corners.
+- Fixed hands sliding across the floor during a push-off and feet snapping forward before clearing a tunnel.
+- Fixed a gap between the chest and hips when turning in tight spaces.
+
 ## [1.2](https://github.com/lexo07/Vorax/releases/tag/v1.2)
 
 ### Features

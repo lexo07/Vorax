@@ -167,6 +167,7 @@ public final class Hunter extends Monster {
     static final EntityDataAccessor<org.joml.Vector3f> CAST=SynchedEntityData.defineId(Hunter.class,EntityDataSerializers.VECTOR3);
     private Impact.Cast choice;
     private int nextCry,lowerUntil,entryDepth;
+    private int riseAt=-100,elbowsAt=-100;
     // A single timestamp drives the stationary wind-down, both hand contacts
     // and the final collider change, even for clients rendering at different rates.
     static int lowerTicks(int depth){return depth==LOW?22:18;}
@@ -3769,14 +3770,15 @@ public final class Hunter extends Monster {
         }
         Vec3 delta=edge.feet().subtract(position());
         if(atNode(edge,delta)){edge=null;return;}
-        if(lowerForOpening(delta))return;
+        double approach=lowerForOpening(delta);
         speed*=Mth.clamp(getAttributeValue(Attributes.MOVEMENT_SPEED)/.34,0,1.5);
         // Shorten strides where a planted hand has to pull the whole body.
         // A low roof still requires a pull when a side wall opens up.
         // Use the same floor gait across windows and wider seams.
-        boolean underRoof=side()==Direction.DOWN&&(body()==LOW||body()==BENT)&&
-            (hands()==3||roof(blockPosition())!=0);
-        boolean confined=underRoof&&body()==LOW;
+        boolean catching=entry()!=0&&entryAge()>=13;
+        boolean underRoof=side()==Direction.DOWN&&(catching||
+            (body()==LOW||body()==BENT)&&(hands()==3||roof(blockPosition())!=0));
+        boolean confined=underRoof&&(catching?entry()==LOW:body()==LOW);
         if(body()==LOW)speed*=confined?.65:.92;
         else if(underRoof)speed*=.78;
         // Start under load. Carry pace across adjacent nodes, but never
@@ -3789,21 +3791,38 @@ public final class Hunter extends Monster {
         // A short drive followed by a loaded catch. On stairs leave the
         // continuous ascent alone so the trailing heel clears the lip.
         double pulse=edge.grade()==0&&grade()==0?Math.sin(tickCount*(body()==LOW?.86:.74)):.0;
-        boolean hauling=underRoof&&action()==IDLE&&!bracing()&&
+        boolean hauling=underRoof&&(entry()==0||catching)&&action()==IDLE&&!bracing()&&
             side()==Direction.DOWN&&edge.face()==Direction.DOWN&&grade()==0&&edge.grade()==0&&
             delta.horizontalDistanceSqr()>.0001&&Math.abs(delta.y)<.01;
         if(hauling){
             Direction dir=Direction.getNearest(delta.x,0,delta.z);
             int mark=pullMark();
-            nextPullMark=TunnelPull.redirect(mark,position(),dir,confined,firstHand());
+            nextPullMark=TunnelPull.redirect(mark,position(),dir,confined,catching?-firstHand():firstHand());
             speed=TunnelPull.drive(nextPullMark,position(),momentum/(.365*(confined?.65:.78)));
         }else if(delta.y>.001&&delta.horizontalDistanceSqr()<.0001&&edge.face().getAxis().isHorizontal()){
             speed=Math.min(.365,momentum*Mantle.drive(wallPhase(getY())));
         }else speed=momentum*(1+.106*pulse);
+        if(approach<Double.POSITIVE_INFINITY){
+            speed=Math.min(speed,approach);
+            momentum=Math.min(momentum,approach);
+        }
+        if(action()==IDLE&&side()==Direction.DOWN&&edge.face()==Direction.DOWN&&edge.grade()==0&&!bracing()){
+            // Stay in reach of the loaded arm. First the ribs clear the
+            // floor, then the tucked foot takes over and drives the stride.
+            int up=tickCount-riseAt;
+            int elbows=tickCount-elbowsAt;
+            if(up<16||elbows<9){
+                double cap=elbows<9?.128+.008*elbows:
+                    .152+.009*Math.min(up,6)+.030*Math.max(0,up-6);
+                speed=Math.min(speed,cap);
+                momentum=Math.min(momentum,cap);
+            }
+        }
         if(bracing()){
             // Catch the near edge, load both palms and accelerate out.
             int age=rimAge();
-            double cap=age<CATCH?.146:age<PULL?.042:age<LET_GO?.159:.168+.019*(age-LET_GO);
+            double cap=age<PULL?.112+.024*Math.cos(age*Math.PI/PULL):
+                age<LET_GO?.088+.012*(age-PULL):.16+.019*(age-LET_GO);
             speed=Math.min(speed,cap);
             momentum=Math.min(momentum,cap);
         }
@@ -3842,8 +3861,7 @@ public final class Hunter extends Monster {
         if(bracing()&&rimAge()<=LET_GO)face(position().add(Vec3.atLowerCornerOf(rimDirection().getNormal())));
         else face(heading);
     }
-    // Inspect only the next two floor cells. No extra path searches while
-    // kneeling. A continuous roof costs one stop, not one stop per block.
+    // Only the cells in the actual route can initiate a change of gait.
     private int roof(BlockPos p){
         var state=level().getBlockState(p);
         if(!state.getCollisionShape(level(),p).isEmpty()){
@@ -3855,36 +3873,56 @@ public final class Hunter extends Monster {
         if(!level().getBlockState(p.above()).getCollisionShape(level(),p.above()).isEmpty())return LOW;
         return level().getBlockState(p.above(2)).getCollisionShape(level(),p.above(2)).isEmpty()?0:BENT;
     }
-    private boolean lowerForOpening(Vec3 delta){
-        if(edge.face()!=Direction.DOWN||edge.grade()!=0||side()!=Direction.DOWN||Math.abs(delta.y)>.05){
-            cancelEntry();return false;
+    private double lowerForOpening(Vec3 delta){
+        if(edge.face()!=Direction.DOWN||edge.grade()!=0||side()!=Direction.DOWN||
+                Math.abs(delta.y)>.05||action()!=IDLE){
+            cancelEntry();
+            return Double.POSITIVE_INFINITY;
         }
-        int ahead=roof(edge.pos());
-        // Start folding one stride before the lip. On a diagonal approach
-        // the snout reaches a hanging point before the foot cell does.
-        if(!path.isEmpty()&&delta.horizontalDistanceSqr()<=1.46*1.46){
-            Surface.Step next=path.getFirst();
-            if(next.face()==Direction.DOWN&&next.grade()==0&&next.pos().getY()==edge.pos().getY()&&
-                next.pos().distManhattan(edge.pos())==1&&
-                Vec3.atLowerCornerOf(next.pos().subtract(edge.pos())).dot(delta)>0)
-                ahead=Math.max(ahead,roof(next.pos()));
-        }
-        if(entryDepth!=0&&ahead<entryDepth)cancelEntry();
-        if(tickCount<lowerUntil){face(edge.pos().getCenter());return true;}
         int under=roof(blockPosition());
-        findRim(under,delta);
-        // A short jog over a slab can change the centre cell while the
-        // shoulders still touch the same lintel. Do not kneel twice.
-        boolean crouched=ahead==BENT&&body()==BENT;
-        if(!crouched&&ahead>Math.max(under,entryDepth)){
+        if(under!=0)findRim(under,delta);
+        if(entryDepth!=0&&under>=entryDepth)cancelEntry();
+        int current=entryDepth==0&&lowPosture()?Math.max(under,body()):under;
+        if(current==LOW||bracing())return Double.POSITIVE_INFINITY;
+
+        // Walk a short prefix of the verified floor path. Measure to the
+        // leading face of the opening, including a diagonal last step.
+        double distance=delta.horizontalDistance();
+        double lip=distance-.5*distance/Math.max(.001,Math.max(Math.abs(delta.x),Math.abs(delta.z)));
+        int ahead=roof(edge.pos());
+        if(ahead<=current){
+            BlockPos prev=edge.pos();
+            int count=0;
+            for(Surface.Step step:path){
+                if(++count>5||distance>4.5||!levelRun(step))break;
+                int x=step.pos().getX()-prev.getX(),z=step.pos().getZ()-prev.getZ();
+                if(Math.abs(x)>1||Math.abs(z)>1)break;
+                double length=x==0||z==0?1:Math.sqrt(2);
+                lip=distance+.5*length;
+                distance+=length;
+                ahead=roof(step.pos());
+                if(ahead>current)break;
+                prev=step.pos();
+            }
+        }
+        if(ahead<=current||lip>(ahead==LOW?4.46:3.52)){
+            cancelEntry();
+            return Double.POSITIVE_INFINITY;
+        }
+        if(entryDepth!=ahead){
             lowerUntil=tickCount+lowerTicks(ahead);
             entityData.set(ENTRY_TIME,(int)level().getGameTime());
-            entryDepth=ahead;entityData.set(ENTRY,ahead);momentum=0;
-            face(edge.pos().getCenter());
-            return true;
+            entryDepth=ahead;
+            entityData.set(ENTRY,ahead);
         }
-        if(ahead==0||under>=entryDepth)cancelEntry();
-        return false;
+        // Fold through the approach instead of scheduling a stationary
+        // animation. A late corner gets shorter steps, never an idle tick.
+        int age=tickCount-(lowerUntil-lowerTicks(ahead));
+        int ready=ahead==LOW?17:9;
+        if(age>=ready&&age>=13)return Double.POSITIVE_INFINITY;
+        double pace=ahead==LOW?.125+.136*Math.max(0,1-age/7.0):.158+.153*Math.max(0,1-age/7.0);
+        if(age<ready)pace=Math.min(pace,(lip-(ahead==LOW?1.38:1.04))/(ready-age));
+        return Math.max(.052,pace);
     }
     private void cancelEntry(){
         if(entryDepth!=0){lowerUntil=entryDepth=0;entityData.set(ENTRY,0);}
@@ -3935,6 +3973,10 @@ public final class Hunter extends Monster {
             if(posture==TALL&&body()==BENT&&surface==Direction.DOWN&&lowPassage())posture=BENT;
             if(posture==BENT&&!space(SIZE[BENT].makeBoundingBox(position()).expandTowards(motion))&&
                 space(SIZE[LOW].makeBoundingBox(position()).expandTowards(motion)))posture=LOW;
+        }
+        if(surface==Direction.DOWN&&side()==Direction.DOWN&&action()==IDLE&&!bracing()&&grade()==0){
+            if(body()==LOW&&posture!=LOW)elbowsAt=tickCount;
+            if(lowPosture()&&(posture==TALL||posture==LOOM))riseAt=tickCount;
         }
         entityData.set(BODY,posture);entityData.set(SIDE,surface.ordinal());
         int walls=0;

@@ -40,12 +40,9 @@ final class Rig {
             return x*Math.abs(axis[0].dot(n))+y*Math.abs(axis[1].dot(n))+z*Math.abs(axis[2].dot(n));
         }
         void fit(Clearance c){
-            // The nape and head share a clearance volume. Applying a stair
-            // lift to one end of this joint can pull it out of its socket.
-            if(part==NECK){
-                c.beginRigid();c.include(pose,part.w(),part.h(),part.d());
-                if(c.fitHead(pose)){axes();return;}
-            }
+            // The ends already belong to the ribs and skull. Independently
+            // fitting this short link to a wall twists it out of its socket.
+            if(part==NECK){axes();return;}
             c.bone(pose,part.w(),part.h(),part.d());
             axes();
         }
@@ -185,7 +182,11 @@ final class Rig {
             (ax+bx+delta.x*(a-b))*.5f,(ay+by+delta.y*(a-b))*.5f,(az+bz+delta.z*(a-b))*.5f);
         mid.fit(c);
     }
-    void core(Clearance c){join(chest,hips,c);}
+    void core(Clearance c){
+        // If a jamb pins the pelvis, take the last fraction of the
+        // weight shift at the ribs before positioning the arms and head.
+        if(!join(chest,hips,c))join(hips,chest,c);
+    }
     private boolean inMouth(Box bone){
         delta.set(bone.pose.m30()-cavity.pose.m30(),bone.pose.m31()-cavity.pose.m31(),bone.pose.m32()-cavity.pose.m32());
         if(delta.dot(cavity.axis[2])+bone.extent(cavity.axis[2])<=-cavity.z)return false;
@@ -228,6 +229,12 @@ final class Rig {
         extended=braceNeck=false;
         behindThroat(neck,c);
         if(gap(chest,neck)<-.005f&&gap(neck,skull)<-.005f&&!inMouth(neck))return;
+        // Take up small gaps along the existing line of the neck before
+        // rebuilding the joint around a different axis.
+        join(chest,neck,c);
+        join(skull,neck,c);
+        behindThroat(neck,c);
+        if(gap(chest,neck)<=0&&gap(neck,skull)<=0&&!inMouth(neck))return;
         bridge(chest,neck,skull,c);
         for(int i=0;i<3;i++){
             join(chest,neck,c);
@@ -291,6 +298,21 @@ final class Rig {
                 if(inMouth(neck)||gap(neck,skull)>0)neck.set(saved);
             }
         }
+    }
+    // A wall can use spare space in front of the ribs, never push them
+    // back or lever the jaw through them. gap gives the outward normal.
+    float jawSpace(){
+        return Math.min(gap(chest,jaw),gap(hips,jaw));
+    }
+    void limitNudge(Vector3f shift){
+        if(shift.lengthSquared()<1e-12f)return;
+        limitNudge(chest,shift);
+        limitNudge(hips,shift);
+    }
+    private void limitNudge(Box part,Vector3f shift){
+        float room=Math.max(0,gap(part,jaw)-.004f);
+        float inward=-shift.dot(normal);
+        if(inward>room)shift.fma(inward-room,normal);
     }
     // When a wall stops the muzzle, yield at the spine. Resolve the chest
     // first, then the waist, and refit the shoulders to the new ribs.

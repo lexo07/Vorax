@@ -301,7 +301,7 @@ public final class Check {
     // Replay a fresh wall arriving before the final interpolation packets.
     // The current feet are inside the wall. The endpoint is either already
     // known behind it or still pending. In both cases all pieces must fit.
-    int rescued=0;
+    int rescued=0,redraws=0;
     long clips=(long)field(Class.forName("io.github.lexlavelock.vorax.Clearance"),"overlaps");
     for(int k=0;k<64;k++){
         var actor=Vorax.TYPE.get().create(mc.level);
@@ -317,10 +317,15 @@ public final class Check {
         if((visual.z<=-5.48||visual.z>=-3.52)&&actor.getZ()>-5&&actor.getZ()< -4)rescued++;
         else if(k%8==0)note("Blocked "+k+" at "+actor.position()+" lerp "+actor.lerpTargetZ()+" rendered "+visual+
             " size "+actor.getDimensions(actor.getPose())+" overlaps "+field(Class.forName("io.github.lexlavelock.vorax.Clearance"),"overlaps"));
-        serial++;
+        var head=(org.joml.Matrix4f)field(state,"solvedHead");
+        var first=new org.joml.Matrix4f(head);
+        renderer.render(actor,yaw,.5f,stack,t->sink,0xf000f0);
+        if(visual==field(state,"pos")&&first.equals(head,.00001f))redraws++;
+        serial+=2;
     }
+    check(redraws==64,"repeat draws after retreat wall correction "+redraws+"/64");
     check(rescued==64&&(long)field(Class.forName("io.github.lexlavelock.vorax.Clearance"),"overlaps")==clips,"late retreat wall, clear whole body "+rescued+"/64");
-    check((long)field(rig,"frames")==serial&&serial==3776,"yaw and gait sweep "+serial);
+    check((long)field(rig,"frames")==serial&&serial==3776+64,"yaw and gait sweep with repeated draws "+serial);
     check((long)field(rig,"detached")==0,"chain sweep links "+field(rig,"links")+" gaps "+field(rig,"detached"));
     check((long)field(rig,"missing")==0&&(long)field(rig,"jawHits")==0,"swept jaw clear, missing "+field(rig,"missing")+" collisions "+field(rig,"jawHits"));
     // Exercise the actual renderer across lock, loss, a short interruption
@@ -740,7 +745,10 @@ public final class Check {
  void render(RenderFrameEvent.Post ev){
     if(done||mc.level==null)return;
     if(Boolean.getBoolean("vorax.poses")&&stage==99&&age>=22){
-        try{stress();}catch(Throwable failure){finish(failure);}
+        try{
+            if(Boolean.getBoolean("vorax.headTrial")){HeadContactChecks.run();finish(null);}
+            else stress();
+        }catch(Throwable failure){finish(failure);}
         return;
     }
     Hunter current=h;
@@ -1428,9 +1436,13 @@ public final class Check {
     if(++age>timeout){if(h!=null)watch();throw new IllegalStateException("timeout "+stage);}
     if(Boolean.getBoolean("vorax.poses")){
         if(stage==0){
-            hall();teleport(.5,-.75f,0,0);
-            fill(-5,0,-5,5,4,-5,Blocks.DEEPSLATE);
-            for(int k=1;k<=3;k++)fill(-4,4-k,k*4-1,4,4,k*4+1,Blocks.DEEPSLATE);
+            hall();
+            if(Boolean.getBoolean("vorax.headTrial"))HeadContactChecks.prepare();
+            else{
+                teleport(.5,-.75f,0,0);
+                fill(-5,0,-5,5,4,-5,Blocks.DEEPSLATE);
+                for(int k=1;k<=3;k++)fill(-4,4-k,k*4-1,4,4,k*4+1,Blocks.DEEPSLATE);
+            }
             stage=99;
         }
         return;

@@ -71,6 +71,18 @@ final class HeadMotion {
         yawOffset=(float)a-baseYaw;
         pitchOffset=(float)b-basePitch;
     }
+    // The animation keeps its own history. Only the small displacement due
+    // to stone has inertia here, and it never becomes a new rest position.
+    private final Axis contactX=new Axis(),contactY=new Axis(),contactZ=new Axis();
+    private float nearStone;
+    void contact(org.joml.Vector3f offset,float room,float dt,boolean reset){
+        float weight=Stride.ease(offset.length()/.065f);
+        nearStone=reset?weight:Mth.approach(nearStone,weight,.46f*dt);
+        offset.mul(Stride.ease((room-.004f)/.112f));
+        offset.set((float)contactX.follow(offset.x,dt,1.08,.057,reset),
+                   (float)contactY.follow(offset.y,dt,1.08,.031,reset),
+                   (float)contactZ.follow(offset.z,dt,1.08,.057,reset));
+    }
     private final Quaternionf start=new Quaternionf(),end=new Quaternionf();
     void limit(Matrix4f next,Matrix4f last,float dt,float verticalTravel,boolean walking){
         // Take the last fitted height into the new foot frame before limiting
@@ -79,6 +91,9 @@ final class HeadMotion {
         float dx=next.m30()-last.m30(),dy=next.m31()-oldY,dz=next.m32()-last.m32();
         float length=(float)Math.sqrt(dx*dx+dy*dy+dz*dz);
         float amount=Math.min(1,(walking?.17f:.30f)*dt/Math.max(.00001f,length));
+        // Soften sudden reversals on the wall side of the stride. Stop using
+        // the filter in open space, and never hold a position in world space.
+        if(nearStone>0)amount=Math.min(amount,1-nearStone*(float)Math.exp(-1.19f*dt));
         limitTurn(next,last,dt);
         next.setTranslation(last.m30()+dx*amount,oldY+dy*amount,last.m32()+dz*amount);
     }
