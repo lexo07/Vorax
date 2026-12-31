@@ -23,7 +23,7 @@
 - Tracking by sight, scent, footsteps and blocks you break or place
 - Separate memories for each player and target switching in multiplayer
 
-<p align="center"><a href="docs/showcase/passage.gif"><img src="docs/showcase/passage.gif" alt="Vorax crawling through a low passage" width="368"></a> <a href="docs/showcase/ledge.gif"><img src="docs/showcase/ledge.gif" alt="Vorax pulling himself over a ledge" width="368"></a></p>
+<p align="center"><a href="docs/showcase/inside.gif"><img src="docs/showcase/inside.gif" alt="Vorax following the player into a one-block tunnel" width="568"></a></p>
 
 - Crouching, crawling through one-block gaps and breaking barricades
 - Wall and ceiling climbing, ledge grabs and leaps
@@ -38,12 +38,21 @@
 
 ## Recommended
 
-Sound Physics Perfected for cave acoustics and Ragdollified for throws and feeding.
+- [Ragdollified](https://www.curseforge.com/minecraft/mc-mods/ragdollified)
+- [Sound Physics Perfected](https://www.curseforge.com/minecraft/mc-mods/sound-physics-perfected)
 
 ## Compatibility
 
-- <strong>Both versions</strong> · Sound Physics Perfected, Ragdollified, Ragdollified Amputation and Ragdollified Player Revive
-- <strong>NeoForge only</strong> · Presence Footsteps, Hackers &amp; Slashers and Simple Blood
+### Both versions
+
+- [Ragdollified Amputation](https://www.curseforge.com/minecraft/mc-mods/ragdollified-amputation)
+- [Ragdollified Player Revive/Drag](https://www.curseforge.com/minecraft/mc-mods/ragdollified-player-revive-drag)
+
+### NeoForge only
+
+- [Hackers ’n Slashers](https://www.curseforge.com/minecraft/mc-mods/hackers-n-slashers)
+- [Presence Footsteps](https://www.curseforge.com/minecraft/mc-mods/presence-footsteps-neoforge)
+- [Simple Blood](https://www.curseforge.com/minecraft/mc-mods/simple-blood)
 
 ## FAQ
 
