@@ -2,9 +2,10 @@
 <p align="center"><em>Latin, adj. — ravenous, devouring, consuming.</em></p>
 
 <p align="center">
-  <a href="https://github.com/lexo07"><picture><source media="(max-width: 560px)" srcset="docs/buttons/github-compact.png"><img src="docs/buttons/github.png" alt="GitHub · lexo07"></picture></a>
-  <a href="https://discord.gg/CzkPEhrVDC"><picture><source media="(max-width: 560px)" srcset="docs/buttons/discord-compact.png"><img src="docs/buttons/discord.png" alt="Join the Discord server"></picture></a>
-  <a href="https://x.com/Iexo07"><picture><source media="(max-width: 560px)" srcset="docs/buttons/twitter-compact.png"><img src="docs/buttons/twitter.png" alt="Twitter / X · @Iexo07"></picture></a>
+  <a href="https://github.com/lexo07"><picture><source media="(max-width: 1199px)" srcset="docs/buttons/github-compact.png"><img src="docs/buttons/github.png" alt="GitHub" height="40"></picture></a>
+  <a href="https://discord.gg/CzkPEhrVDC"><picture><source media="(max-width: 1199px)" srcset="docs/buttons/discord-compact.png"><img src="docs/buttons/discord.png" alt="Discord" height="40"></picture>&#8288;<picture><source media="(max-width: 559px)" srcset="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fdiscord.com%2Fapi%2Fv10%2Finvites%2FCzkPEhrVDC%3Fwith_counts%3Dtrue&amp;query=%24.approximate_presence_count&amp;label=&amp;style=flat-square&amp;color=5865c5"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fdiscord.com%2Fapi%2Fv10%2Finvites%2FCzkPEhrVDC%3Fwith_counts%3Dtrue&amp;query=%24.approximate_presence_count&amp;suffix=%20online&amp;label=&amp;style=for-the-badge&amp;color=5865c5" alt="Online members" height="40"></picture></a>
+  <a href="https://github.com/lexo07/Vorax/releases"><picture><source media="(max-width: 1199px)" srcset="docs/buttons/minecraft-1.21.1-compact.png"><img src="docs/buttons/minecraft-1.21.1.png" alt="Minecraft 1.21.1 on NeoForge" height="40"></picture></a>
+  <a href="https://github.com/lexo07/Vorax/issues?q=is%3Aissue+is%3Aopen"><picture><source media="(max-width: 1199px)" srcset="docs/buttons/issues-compact.png"><img src="docs/buttons/issues.png" alt="Issues" height="40"></picture>&#8288;<picture><source media="(max-width: 559px)" srcset="https://img.shields.io/github/issues-raw/lexo07/Vorax?style=flat-square&amp;label=&amp;color=b04a59"><img src="https://img.shields.io/github/issues/lexo07/Vorax?style=for-the-badge&amp;label=&amp;color=b04a59" alt="Open issues" height="40"></picture></a>
 </p>
 
 <p align="center">
