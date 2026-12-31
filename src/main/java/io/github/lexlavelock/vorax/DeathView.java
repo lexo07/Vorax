@@ -1,23 +1,24 @@
 package io.github.lexlavelock.vorax;
 
 import net.minecraft.client.Minecraft;
-import net.neoforged.neoforge.client.event.ViewportEvent;
-import net.minecraft.util.Mth;
-import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.components.Renderable;
 import net.minecraft.client.gui.screens.DeathScreen;
-import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.resources.sounds.SimpleSoundInstance;
+import net.minecraft.client.resources.sounds.SoundInstance;
 import net.minecraft.client.sounds.SoundEngine;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.Mth;
+import net.neoforged.neoforge.client.event.ViewportEvent;
+import net.neoforged.neoforge.client.event.sound.PlaySoundEvent;
 
 /** The victim stays at their own eyes. The server tells only that player about a fatal head bite. */
 final class DeathView {
     private static LocalPlayer victim;
     private static Hunter feeding;
     private static int pending;
-    private static boolean blackout;
+    private static boolean blackout,silent;
+    private static SoundInstance crunch;
+    private static int crunchTicks;
     private static volatile SoundEngine engine;
     private static volatile boolean reload;
     private static float yaw,pitch,roll,last;
@@ -25,15 +26,6 @@ final class DeathView {
     private static boolean allowTurn;
     private static net.minecraft.world.phys.Vec3 face;
     private static int sample;
-    private static Action respawn,quit;
-
-    private record Action(Button button,int x,int y,int width) {
-        Action(Button button){this(button,button.getX(),button.getY(),button.getWidth());}
-        void move(int left,int top,int size){
-            button.setX(left);button.setY(top);button.setWidth(size);
-        }
-        void restore(){move(x,y,width);}
-    }
 
     static void soundReady(SoundEngine current){
         engine=current;
@@ -65,7 +57,9 @@ final class DeathView {
     static void headEaten(Hunter hunter){
         var mc=Minecraft.getInstance();
         if(mc.player==null||mc.level!=hunter.level()||mc.player.isSpectator())return;
+        if(victim==mc.player&&(blackout||pending>0))return;
         victim=mc.player;
+        silent=hunter.isSilent();
         // A direct bite can arrive just before the health update.
         pending=10;
         tick();
@@ -77,9 +71,41 @@ final class DeathView {
         else Minecraft.getInstance().getSoundManager().updateSourceVolume(SoundSource.MASTER,volume);
     }
 
+    // The victim hears one close bite. The world sound still goes to witnesses.
+    // Pause existing channels and keep new ones out until that bite finishes.
+    static void filter(PlaySoundEvent event){
+        if(crunch!=null&&event.getOriginalSound()!=crunch)event.setSound(null);
+    }
+
+    private static void beginBlackout(Minecraft mc){
+        pending=0;
+        blackout=true;
+        reload=false;
+        if(silent||mc.options.getSoundSourceVolume(SoundSource.MASTER)<=0||
+            mc.options.getSoundSourceVolume(SoundSource.HOSTILE)<=0){
+            gain(0);
+            return;
+        }
+        var sounds=mc.getSoundManager();
+        crunch=new SimpleSoundInstance(Vorax.BITE.get().getLocation(),SoundSource.HOSTILE,2.65f,.74f,
+            SoundInstance.createUnseededRandom(),false,0,SoundInstance.Attenuation.NONE,0,0,0,true);
+        crunchTicks=0;
+        sounds.pause();
+        sounds.play(crunch);
+    }
+
+    private static void finishCrunch(Minecraft mc){
+        if(crunch==null)return;
+        var sounds=mc.getSoundManager();
+        sounds.stop(crunch);
+        crunch=null;
+        if(!mc.isPaused())sounds.resume();
+    }
+
     static void clear(){
-        if(blackout)gain(Minecraft.getInstance().options.getSoundSourceVolume(SoundSource.MASTER));
-        restoreButtons();
+        var mc=Minecraft.getInstance();
+        finishCrunch(mc);
+        if(blackout)gain(mc.options.getSoundSourceVolume(SoundSource.MASTER));
         victim=null;
         feeding=null;
         pending=0;
@@ -99,11 +125,12 @@ final class DeathView {
             if(pending<=0||--pending==0)clear();
             return;
         }
-        if(pending>0||blackout&&reload){
-            pending=0;
-            blackout=true;
+        if(pending>0)beginBlackout(mc);
+        // Follow playback, including replacement resource packs. Bound a stalled channel.
+        if(blackout&&(reload||crunch!=null&&(!mc.getSoundManager().isActive(crunch)||++crunchTicks>=100))){
             reload=false;
             gain(0);
+            finishCrunch(mc);
         }
         if(feeding!=null&&(!feeding.isAlive()||feeding.action()!=Hunter.DEVOUR||
             feeding.remainsId()!=victim.getId()))feeding=null;
@@ -114,7 +141,7 @@ final class DeathView {
         return blackout&&victim==Minecraft.getInstance().player&&victim.isDeadOrDying();
     }
 
-    static boolean watching(){
+    private static boolean watching(){
         return feeding!=null&&!blackout&&victim==Minecraft.getInstance().player&&victim.isDeadOrDying();
     }
 
@@ -155,36 +182,5 @@ final class DeathView {
         event.setYaw(Mth.rotLerp(blend,yaw,event.getYaw()));
         event.setPitch(Mth.lerp(blend,pitch,event.getPitch()));
         event.setRoll(Mth.rotLerp(blend,roll,initialRoll));
-    }
-
-    private static void restoreButtons(){
-        if(respawn==null)return;
-        respawn.restore();quit.restore();
-        respawn=quit=null;
-    }
-    // Put the two vanilla actions below the face. Move the actual widgets
-    // so mouse, keyboard, narrator and hardcore spectate keep working.
-    // Leave custom death screen layouts from other mods alone.
-    private static void actions(Screen screen){
-        var children=screen.children();
-        if(respawn!=null&&children.size()==2&&children.get(0)==respawn.button&&children.get(1)==quit.button)return;
-        restoreButtons();
-        if(children.size()!=2||!(children.get(0) instanceof Button first)||!(children.get(1) instanceof Button second)
-            ||first.getX()!=second.getX()||first.getWidth()!=200||second.getWidth()!=200
-            ||first.getY()>=second.getY()||screen.width<280)return;
-        respawn=new Action(first);quit=new Action(second);
-        int width=Math.min(160,(screen.width-24)/2),top=screen.height-30;
-        respawn.move(screen.width/2-width-3,top,width);
-        quit.move(screen.width/2+3,top,width);
-    }
-
-    // The normal red wash and death text obscure a first-person feeding.
-    static boolean draw(Screen screen,GuiGraphics graphics,int x,int y,float partial){
-        if(!(screen instanceof DeathScreen)||victim==null||victim!=Minecraft.getInstance().player||
-            !victim.isDeadOrDying()||!blackout&&feeding==null)return false;
-        if(blackout)graphics.fill(0,0,screen.width,screen.height,0xff000000);
-        actions(screen);
-        for(var child:screen.children())if(child instanceof Renderable widget)widget.render(graphics,x,y,partial);
-        return true;
     }
 }

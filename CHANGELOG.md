@@ -6,7 +6,7 @@
 
 - Added Forge 1.20.1 support, including Ragdollified, Amputation and Player Revive.
 - With Ragdollified, you can see and hear Vorax feeding on your body in first person. Amputation lets it tear off an arm or bite off your head.
-- If Vorax eats your head, the screen goes black and game audio cuts out until you respawn.
+- If Vorax bites off your head, the world goes dark. You hear one last crunch before the game falls silent.
 - Vorax remembers how you reacted in earlier encounters. Catch it peeking often enough and it may step out to face you.
 - Vorax keeps its distance in open caves, closes in through narrow passages and can wait for you to double back at a tunnel entrance.
 - A raised shield, a drawn bow or another player covering the opening can make Vorax back out of an ambush. It may also leave without attacking.
@@ -24,6 +24,7 @@
 - Fixed Vorax waiting in plain sight or facing away from the entrance during an ambush.
 - Fixed Vorax walking past usable cover while investigating a sound.
 - Fixed repeated standoffs when neither side changed position.
+- Restored the default death message, score and button layout while Vorax feeds.
 
 ## [1.3](https://github.com/lexo07/Vorax/releases/tag/v1.3)
 

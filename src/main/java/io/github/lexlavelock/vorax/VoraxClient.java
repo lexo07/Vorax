@@ -17,6 +17,7 @@ public final class VoraxClient {
         Hunter.headEaten=DeathView::headEaten;
         bus.addListener((net.neoforged.neoforge.client.event.sound.SoundEngineLoadEvent e)->DeathView.soundReady(e.getEngine()));
         var events=net.neoforged.neoforge.common.NeoForge.EVENT_BUS;
+        events.addListener(DeathView::filter);
         if(ClientEffects.init()){
             events.addListener((net.neoforged.neoforge.event.tick.PlayerTickEvent.Post e)->ClientEffects.recover(e.getEntity()));
             events.addListener(ClientEffects::renderPlayer);
@@ -24,12 +25,6 @@ public final class VoraxClient {
         }
         events.addListener((net.neoforged.neoforge.client.event.ClientTickEvent.Post e)->DeathView.tick());
         events.addListener((net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut e)->DeathView.clear());
-        events.addListener((net.neoforged.neoforge.client.event.RenderGuiEvent.Pre e)->{
-            if(DeathView.watching())e.setCanceled(true);
-        });
-        events.addListener((net.neoforged.neoforge.client.event.ScreenEvent.Render.Pre e)->{
-            if(DeathView.draw(e.getScreen(),e.getGuiGraphics(),e.getMouseX(),e.getMouseY(),e.getPartialTick()))e.setCanceled(true);
-        });
         events.addListener((net.neoforged.neoforge.client.event.RenderGuiEvent.Post e)->{
             if(DeathView.dark()){
                 var g=e.getGuiGraphics();

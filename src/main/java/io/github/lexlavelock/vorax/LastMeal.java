@@ -155,9 +155,9 @@ final class LastMeal {
         }
         return body;
     }
-    void tear(ServerLevel level,Hunter hunter,boolean head){
+    ServerPlayer tear(ServerLevel level,Hunter hunter,boolean head){
         try{
-            if(!enabled(head))return;
+            if(!enabled(head))return null;
             int choice=-1;
             double best=1.85*1.85;
             for(int i=head?Parts.HEAD:0;i<(head?3:2);i++){
@@ -166,15 +166,16 @@ final class LastMeal {
                 double dist=pos.distanceToSqr(hunter.position());
                 if(dist<best){best=dist;choice=i;}
             }
-            if(choice<0)return;
+            if(choice<0)return null;
             Vec3 pull=hunter.position().subtract(body).multiply(1,0,1).normalize().scale(.65).add(0,2.55,0);
             int result=(int)Parts.sever.invoke(null,level,body,id,Parts.parts[choice],pull,head?2:20);
             if(head&&result!=-1){
                 var player=level.getServer().getPlayerList().getPlayer(owner);
-                if(player!=null&&player.getId()==id)hunter.notifyHeadBite(player);
+                if(player!=null&&player.getId()==id)return hunter.notifyHeadBite(player);
             }
         }catch(ReflectiveOperationException|RuntimeException|LinkageError ex){
             Parts.sever=null;unavailable("corpse amputation",ex);
         }
+        return null;
     }
 }

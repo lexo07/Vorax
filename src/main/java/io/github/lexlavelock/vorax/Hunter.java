@@ -143,9 +143,12 @@ public final class Hunter extends HunterBase {
     private static final int CHIP=-40;
     private static final byte FED=-64,HEAD_EATEN=-65;
     static java.util.function.Consumer<Hunter> headEaten;
-    void notifyHeadBite(ServerPlayer player){
-        if(player.level()==level()&&player.isDeadOrDying()&&!Impact.downed(player))
-            player.connection.send(new net.minecraft.network.protocol.game.ClientboundEntityEventPacket(this,HEAD_EATEN));
+    // Exclude only a confirmed victim from the positional bite. Their client
+    // plays it once at the listener, even if the body has rolled out of earshot.
+    ServerPlayer notifyHeadBite(ServerPlayer player){
+        if(player.level()!=level()||!player.isDeadOrDying()||Impact.downed(player))return null;
+        player.connection.send(new net.minecraft.network.protocol.game.ClientboundEntityEventPacket(this,HEAD_EATEN));
+        return player;
     }
     int freshBiteUntil;
     private static final EntityDataAccessor<BlockPos> PLUG=SynchedEntityData.defineId(Hunter.class,EntityDataSerializers.BLOCK_POS);
@@ -1472,9 +1475,9 @@ public final class Hunter extends HunterBase {
         }
         face(position().add(morsel()));
         if(bite){
-            if(t==LastMeal.TEAR||t==LastMeal.LAST)f.tear(level,this,t==LastMeal.LAST);
+            ServerPlayer victim=t==LastMeal.TEAR||t==LastMeal.LAST?f.tear(level,this,t==LastMeal.LAST):null;
             level.broadcastEntityEvent(this,FED);
-            if(!isSilent())level.playSound(null,f.body.x,f.body.y+.18,f.body.z,Vorax.BITE.get(),
+            if(!isSilent())level.playSound(victim,f.body.x,f.body.y+.18,f.body.z,Vorax.BITE.get(),
                 SoundSource.HOSTILE,t==LastMeal.TEAR?1.95f:1.62f,t==LastMeal.TEAR?.76f:.85f+random.nextFloat()*.11f);
         }
         return true;
@@ -4879,14 +4882,14 @@ public final class Hunter extends HunterBase {
         if(t<CHOMP)return;
         entityData.set(CAPTIVE,-1);
         biteTarget=null;lastGrip=null;clamped=false;lookAtPrey(false);
-        if(!isSilent())level().playSound(null,p.getX(),p.getEyeY(),p.getZ(),Vorax.BITE.get(),SoundSource.HOSTILE,2.65f,.74f);
         // A completed execution has one death, without a normal swipe, a
         // secondary impact roll, or a held status carrying into respawn.
         p.removeEffect(Vorax.stun());
         p.setHealth(0);
         Impact.consumeHead(p);
         p.die(damageSources().mobAttack(this));
-        notifyHeadBite(p);
+        ServerPlayer victim=notifyHeadBite(p);
+        if(!isSilent())level().playSound(victim,p.getX(),p.getEyeY(),p.getZ(),Vorax.BITE.get(),SoundSource.HOSTILE,2.65f,.74f);
         setTarget(null);
     }
     static boolean wounded(float health,float maximum){

@@ -14,6 +14,7 @@ final class VoraxClient {
         bus.addListener(VoraxClient::register);
         bus.addListener((SoundEngineLoadEvent e)->DeathView.soundReady(e.getEngine()));
         var events=MinecraftForge.EVENT_BUS;
+        events.addListener(DeathView::filter);
         if(ClientEffects.init()){
             events.addListener((TickEvent.PlayerTickEvent e)->{
                 if(e.phase==TickEvent.Phase.END)ClientEffects.recover(e.player);
@@ -21,16 +22,10 @@ final class VoraxClient {
             events.addListener(ClientEffects::renderPlayer);
             events.addListener(net.minecraftforge.eventbus.api.EventPriority.LOW,DeathView::turn);
         }
-        events.addListener((RenderGuiEvent.Pre e)->{
-            if(DeathView.watching())e.setCanceled(true);
-        });
         events.addListener((TickEvent.ClientTickEvent e)->{
             if(e.phase==TickEvent.Phase.END)DeathView.tick();
         });
         events.addListener((ClientPlayerNetworkEvent.LoggingOut e)->DeathView.clear());
-        events.addListener((ScreenEvent.Render.Pre e)->{
-            if(DeathView.draw(e.getScreen(),e.getGuiGraphics(),e.getMouseX(),e.getMouseY(),e.getPartialTick()))e.setCanceled(true);
-        });
         events.addListener((RenderGuiEvent.Post e)->{
             if(DeathView.dark()){
                 var g=e.getGuiGraphics();
