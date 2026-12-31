@@ -48,27 +48,6 @@ Sound Physics Perfected for cave acoustics and Ragdollified for throws and feedi
 ## FAQ
 
 <details>
-<summary><strong>Do I need a new world?</strong></summary>
-
-No. Vorax can appear in caves you’ve already explored.
-
-</details>
-
-<details>
-<summary><strong>Is there a spawn egg?</strong></summary>
-
-Yes. Search for Vorax under Spawn Eggs in Creative. Switch to Survival if you want him to hunt you.
-
-</details>
-
-<details>
-<summary><strong>Which file do I need?</strong></summary>
-
-Use NeoForge 21.1.200 or newer in the 21.1 series for Minecraft 1.21.1, or Forge 47.4.8 or newer in the 47 series for 1.20.1.
-
-</details>
-
-<details>
 <summary><strong>Any plans for Fabric or another version?</strong></summary>
 
 I’m focusing on NeoForge 1.21.1 and Forge 1.20.1. I’d consider Fabric if enough people ask for it.
