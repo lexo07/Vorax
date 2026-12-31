@@ -4,7 +4,6 @@ import java.lang.reflect.*;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.*;
 import net.minecraft.world.level.block.state.BlockState;
-import net.neoforged.fml.ModList;
 
 /** Client-only optional bridge. Resolve the material at the contacting limb,
  * including walls and roofs, instead of asking for a block below the feet. */
@@ -15,7 +14,7 @@ final class Presence {
         try{
             if(!checked){
                 checked=true;
-                if(ModList.get().isLoaded("presencefootsteps"))adapter=new Adapter();
+                if(Vorax.addon("presencefootsteps"))adapter=new Adapter();
             }
             return adapter!=null&&adapter.play(h,pos,state,run,land,climb,hand);
         }catch(ReflectiveOperationException|LinkageError|RuntimeException e){

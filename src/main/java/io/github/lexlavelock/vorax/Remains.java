@@ -10,13 +10,13 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.*;
 
 /** Non-living, non-interactive evidence. Never occupies a block or ticks AI. */
-public final class Remains extends Entity {
+public final class Remains extends RemainsBase {
     private static final EntityDataAccessor<Long> BORN=SynchedEntityData.defineId(Remains.class,EntityDataSerializers.LONG);
     private static final EntityDataAccessor<Integer> SOURCE=SynchedEntityData.defineId(Remains.class,EntityDataSerializers.INT);
     private static final EntityDataAccessor<Float> RISE=SynchedEntityData.defineId(Remains.class,EntityDataSerializers.FLOAT);
     static final int LIFE=2400;
     public Remains(EntityType<? extends Remains> type,Level level){super(type,level);}
-    protected void defineSynchedData(SynchedEntityData.Builder b){b.define(BORN,0L);b.define(SOURCE,-1);b.define(RISE,0f);}
+    @Override void fields(HunterBase.Fields b){b.define(BORN,0L);b.define(SOURCE,-1);b.define(RISE,0f);}
     protected void addAdditionalSaveData(CompoundTag tag){tag.putLong("Born",entityData.get(BORN));}
     protected void readAdditionalSaveData(CompoundTag tag){entityData.set(BORN,tag.getLong("Born"));}
     public long age(){return level().getGameTime()-entityData.get(BORN);}
@@ -30,7 +30,7 @@ public final class Remains extends Entity {
         AABB volume=AABB.ofSize(position().add(0,.165,0),x?1.66:1.28,.327,x?1.28:1.66);
         if(!level().hasChunksAt(BlockPos.containing(volume.minX,volume.minY,volume.minZ),
                 BlockPos.containing(volume.maxX,volume.maxY,volume.maxZ))||
-            !level().noBlockCollision(this,volume)||level().containsAnyLiquid(volume))return false;
+            !GameAccess.clear(level(),this,volume)||level().containsAnyLiquid(volume))return false;
         for(int i=-1;i<=1;i++){
             BlockPos below=BlockPos.containing(position().relative(getDirection(),.62*i)).below();
             if(!level().getBlockState(below).isFaceSturdy(level(),below,Direction.UP))return false;
@@ -53,8 +53,10 @@ public final class Remains extends Entity {
         }
         return null;
     }
+    static java.util.function.Consumer<Remains> clientTick;
     @Override public void tick(){
         super.tick();
+        if(level().isClientSide&&clientTick!=null&&tickCount<=12)clientTick.accept(this);
         if(!level().isClientSide&&(age()<0||age()>=LIFE||tickCount%20==0&&!fits()))discard();
     }
 }

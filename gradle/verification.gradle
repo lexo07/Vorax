@@ -1,0 +1,94 @@
+// The live client checks are a separate mod for disposable worlds.
+sourceSets.test {
+    java.srcDir new File(voraxRoot, 'verification')
+    java.exclude 'client/**', 'server/**'
+    compileClasspath += sourceSets.main.compileClasspath
+    runtimeClasspath += sourceSets.main.runtimeClasspath
+}
+
+// ForgeGradle registers its remapping task after project evaluation.
+def packaged = legacyForge ? 'reobfJar' : 'jar'
+def artifact = tasks.named('jar', Jar).flatMap { it.archiveFile }
+def verifySkin = tasks.register('checkAtlas', JavaExec) {
+    group = 'verification'
+    description = 'Check the skin, eyes, mouth and claw alignment inside the built JAR.'
+    dependsOn packaged, tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'AtlasCheck'
+    inputs.file(artifact)
+    doFirst { args artifact.get().asFile.absolutePath }
+}
+def verifyGait = tasks.register('checkPulls', JavaExec) {
+    group = 'verification'
+    description = 'Check each tunnel pull against the supporting hand.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'io.github.lexlavelock.vorax.PullCheck'
+}
+def verifyAudio = tasks.register('checkSounds') {
+    group = 'verification'
+    description = 'Check that every registered sound has clips and an English subtitle.'
+    dependsOn packaged
+    inputs.file(artifact)
+    doLast {
+        new java.util.zip.ZipFile(artifact.get().asFile).withCloseable { zip ->
+            def loader = legacyForge ? 'mods.toml' : 'neoforge.mods.toml'
+            def metadata = zip.getEntry('META-INF/' + loader)
+            if (metadata == null || !zip.getInputStream(metadata).getText('UTF-8').contains('version="' + project.version + '"'))
+                throw new GradleException("Wrong loader or version in $loader")
+            def hunter = zip.getEntry('io/github/lexlavelock/vorax/Hunter.class')
+            zip.getInputStream(hunter).withCloseable { stream ->
+                def bytecode = new DataInputStream(stream)
+                bytecode.skipBytes(6)
+                if (bytecode.readUnsignedShort() != (legacyForge ? 61 : 65))
+                    throw new GradleException('Wrong Java version in the packaged mod')
+            }
+            if (zip.getEntry('SOUND-CREDITS.txt') == null)
+                throw new GradleException('Missing sound credits')
+            def base = 'assets/vorax/'
+            def readJson = { name ->
+                zip.getInputStream(zip.getEntry(base + name)).withCloseable {
+                    new groovy.json.JsonSlurper().parse(it, 'UTF-8')
+                }
+            }
+            def bank = readJson('sounds.json')
+            def en = readJson('lang/en_us.json')
+            def clips = [] as Set
+            bank.each { id, event ->
+                if (!event.sounds || !en[event.subtitle]) throw new GradleException("Missing audio or subtitle for $id")
+                event.sounds.each { sound ->
+                    def path = base + 'sounds/' + sound.split(':').last() + '.ogg'
+                    if (!zip.getEntry(path)?.size) throw new GradleException("Unresolved sound $sound")
+                    clips.add(path)
+                }
+            }
+            if (bank.size() != 24 || clips.size() != 37 || bank.hurt.sounds != ['vorax:hurt0'] ||
+                bank.findAll { k, v -> k != 'hurt' }.any { k, v -> 'vorax:hurt0' in v.sounds }) throw new GradleException('Incomplete Vorax sound bank')
+            logger.lifecycle("Checked ${bank.size()} events and ${clips.size()} sound files.")
+        }
+    }
+}
+
+def verifyPursuit = tasks.register('checkPursuit', JavaExec) {
+    group = 'verification'
+    description = 'Check pursuit cues, attention, reversals and per-player memory.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'io.github.lexlavelock.vorax.PursuitCheck'
+}
+def verifyVoice = tasks.register('checkVoice', JavaExec) {
+    group = 'verification'
+    description = 'Check recording durations and overlapping hunting cues.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    workingDir voraxRoot
+    mainClass = 'io.github.lexlavelock.vorax.VoiceCheck'
+}
+def verifyMantle = tasks.register('checkMantle', JavaExec) {
+    group = 'verification'
+    description = 'Check wall strokes, weight-bearing hand contacts and ledge clearance.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'io.github.lexlavelock.vorax.MantleCheck'
+}
+tasks.named('check') { dependsOn verifySkin, verifyGait, verifyAudio, verifyPursuit, verifyVoice, verifyMantle }

@@ -3,11 +3,11 @@ package io.github.lexlavelock.vorax;
 import java.util.WeakHashMap;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.*;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.sounds.*;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.*;
-import net.neoforged.neoforge.event.tick.EntityTickEvent;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
@@ -19,6 +19,7 @@ final class Stride {
     static Stride of(Hunter h){return states.computeIfAbsent(h,k->new Stride());}
     static int feet,hands,vanilla,presence,cries,airSounds;
     private Vec3 last;
+    final CornerStep corner=new CornerStep();
     private int sequence,prior,landingAt=-20;
     int screamingAt=-200,previousRim=-1,previousDrop=-1;
     private int onset=-200;
@@ -84,7 +85,7 @@ final class Stride {
             }
         }
         if(settlingFoot>=0&&h.tickCount>=settleAt){
-            if(h.onGround()||!h.level().noBlockCollision(h,h.getBoundingBox().move(0,-.06,0)))
+            if(h.onGround()||!GameAccess.clear(h.level(),h,h.getBoundingBox().move(0,-.06,0)))
                 plant(h,settlingFoot,false,false);
             settlingFoot=-1;
         }
@@ -139,11 +140,10 @@ final class Stride {
     }
     final Vec3[] contacts=new Vec3[4];
     private final Vector3f scratch=new Vector3f();
-    static void tick(EntityTickEvent.Post event){
-        if(event.getEntity() instanceof Hunter h&&h.level().isClientSide){
-            of(h).advance(h);
-            GripView.track(h);
-        }
+    static void tick(Hunter h){
+        of(h).advance(h);
+        GripView.track(h);
+        if(h.action()==Hunter.DEVOUR)DeathView.feeding(h);
     }
     private void speak(Hunter h){
         if(!h.isAlive()||h.isSilent()){
@@ -161,7 +161,7 @@ final class Stride {
                 hitPitch=VocalTiming.hurtPitch(h.getRandom().nextFloat(),hitPitch,h.tickCount-hitOnset);
                 hitOnset=h.tickCount;
                 if(voice!=null)voice.makeRoom(5);
-                manager.play(new HunterSound(h,Vorax.HURT.get(),2.75f,hitPitch,false));
+                manager.play(new HunterSound(h,Vorax.HURT.get(),3.05f,hitPitch,false));
             }
         }
         if(sequence!=h.sequence&&!VocalTiming.waitForHit(h.cue,h.tickCount-hitOnset))call(h);
@@ -172,8 +172,21 @@ final class Stride {
             accentOnset=h.tickCount;
             accentLevel=cast?.91f:.68f;
             accentShape=VoiceLevels.forClip(cast?"cast0":"snap0");
-            manager.play(new HunterSound(h,cast?Vorax.CAST.get():Vorax.SNAP.get(),2.18f,1,false));
+            manager.play(new HunterSound(h,cast?Vorax.CAST.get():Vorax.SNAP.get(),2.8f,1,false));
         }
+    }
+    // Gain at the listener is capped by the sound engine. Range and the
+    // level of the underlying recording are separate controls.
+    static float reach(int cue){
+        return switch(cue){
+            case Hunter.CHASE -> 5.35f;
+            case Hunter.SHRIEK,Hunter.ROAR_CUE,Hunter.SCREAM,Hunter.BREACH_CUE -> 4.9f;
+            case Hunter.ANGER,Hunter.SNARL -> 3.95f;
+            case Hunter.MOAN,Hunter.GROWLING,Hunter.MUTTER -> 2.95f;
+            case Hunter.NEARBY -> 1.32f;
+            case Hunter.SNIFF_CUE,Hunter.INHALE -> 2.02f;
+            default -> 2.61f;
+        };
     }
     private void call(Hunter h){
         var manager=Minecraft.getInstance().getSoundManager();
@@ -196,9 +209,7 @@ final class Stride {
         };
         if(h.cue==Hunter.SHRIEK)cries++;
         screamingAt=h.cue==Hunter.CHASE?h.tickCount:-200;
-        float vol=switch(h.cue){case Hunter.CHASE->4.1f;case Hunter.SHRIEK,Hunter.ROAR_CUE,Hunter.SCREAM,Hunter.BREACH_CUE->3.85f;
-            case Hunter.ANGER,Hunter.SNARL->3.15f;case Hunter.MOAN,Hunter.GROWLING,Hunter.MUTTER->2.50f;
-            case Hunter.NEARBY->1.32f;default->2.02f;};
+        float vol=reach(h.cue);
         voicePitch=switch(h.cue){
             // The same isolated 4.55 s take sustains for 6.32 s on a breach.
             case Hunter.BREACH_CUE->.72f;
@@ -244,6 +255,15 @@ final class Stride {
     static float lift(float p){float a=swing(p);return 4*a*(1-a);}
     private void advance(Hunter h){
         speak(h);
+        // Most ceiling strokes occur before the miner turns around.
+        // When a suspended hunter transfers his weight to the near hold,
+        // that ledge can shed once. Don't keep dusting a stationary player.
+        if(h.side()!=Direction.UP)heldOverhead=0;
+        else if(heldOverhead>=0&&h.tickCount>=nextFall&&
+            (h.action()==Hunter.COIL||speed<.21f&&++heldOverhead>=10&&heldOverhead%5==0)&&CeilingDust.fromHold(h)){
+            heldOverhead=-1;
+            nextFall=h.tickCount+42;
+        }
         Vec3 pos=h.position();
         double d=last==null?0:pos.distanceTo(last);
         old=phase;
@@ -251,6 +271,9 @@ final class Stride {
         inertia(h,pos,grounded,d);last=pos;
         boolean low=h.body()==Hunter.LOW||h.side()!=Direction.DOWN;
         boolean drive=low||h.body()==Hunter.BENT;
+        int plant=corner.update(h.cornerStep(),pos,grounded&&!drive&&h.isAlive()&&d<1.1&&
+            (h.phase()==Hunter.Phase.STALK||h.phase()==Hunter.Phase.STANDOFF||h.phase()==Hunter.Phase.RETREAT),
+            h.phase()==Hunter.Phase.STANDOFF);
         float rate=drive?.21f:.135f;
         weight=Mth.approach(weight,drive?1:0,rate);
         speed=Mth.lerp(.32f,speed,grounded&&d<1.1?Mth.clamp((float)d/.315f,0,1):0);
@@ -268,6 +291,16 @@ final class Stride {
             java.util.Arrays.fill(contacts,null);return;
         }
         if(mantleBeats(h))return;
+        if(corner.active()){
+            java.util.Arrays.fill(contacts,null);
+            if(plant!=0){
+                Vec3 sole=corner.foot(plant,1);
+                var hit=ray(h,sole.add(0,.46,0),sole.add(0,-.38,0));
+                if(hit.getType()==HitResult.Type.BLOCK)
+                    sound(h,hit.getBlockPos(),hit.getLocation().add(0,.035,0),false,false);
+            }
+            return;
+        }
         int down=h.entryAge();
         if(down<previousDrop)previousDrop=-1;
         if(down>=0&&h.action()==Hunter.IDLE){
@@ -373,22 +406,31 @@ final class Stride {
         Vec3 at=hit.getLocation().relative(hit.getDirection(),.035);
         // Only the sound source needs to sit outside the block.
         contacts[i]=hit.getLocation();
-        sound(h,p,at,hand,landing);
+        sound(h,p,at,hand,landing,hit.getDirection());
     }
     private void sound(Hunter h,BlockPos p,Vec3 at,boolean hand,boolean landing){
+        sound(h,p,at,hand,landing,Direction.UP);
+    }
+    private void sound(Hunter h,BlockPos p,Vec3 at,boolean hand,boolean landing,Direction face){
         if(h.isSilent()||Minecraft.getInstance().player==null||Minecraft.getInstance().player.distanceToSqr(h)>56*56)return;
         var state=h.level().getBlockState(p);
         if(state.isAir()||!state.getFluidState().isEmpty())return;
+        if(hand&&face==Direction.DOWN&&h.side()==Direction.UP&&h.tickCount>=nextFall&&
+            CeilingDust.shed(h,p,state,at)){
+            nextFall=h.tickCount+27+h.getRandom().nextInt(18);
+            heldOverhead=-1;
+        }
         if(hand)hands++;else feet++;
         if(h.action()==Hunter.LEAP)airSounds++;
         if(Presence.play(h,p,state,speed>.6f,landing,h.side()!=Direction.DOWN,hand)){presence++;return;}
         var material=state.getSoundType(h.level(),p,h);
         boolean finalStep=settlingFoot>=0&&!hand&&h.action()==Hunter.LISTEN;
-        float volume=(finalStep?.49f:h.phase()==Hunter.Phase.STALK?.28f:landing?.80f:.49f)*(hand?.82f:1f);
+        float volume=(landing?1.18f:finalStep?.65f:h.phase()==Hunter.Phase.STALK?.405f:.82f)*(hand?.87f:1f);
         vanilla++;
         h.level().playLocalSound(at.x,at.y,at.z,material.getStepSound(),SoundSource.HOSTILE,
             volume*material.getVolume(),material.getPitch()*pitch(hand,landing),false);
     }
+    private int nextFall,heldOverhead;
     private static BlockHitResult ray(Hunter h,Vec3 a,Vec3 b){
         return h.level().clip(new ClipContext(a,b,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,h));
     }

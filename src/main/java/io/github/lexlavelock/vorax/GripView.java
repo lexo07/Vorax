@@ -21,7 +21,7 @@ final class GripView {
     static void fieldOfView(net.neoforged.neoforge.client.event.ComputeFovModifierEvent event){
         var p=event.getPlayer();
         var mc=Minecraft.getInstance();
-        if(p!=mc.player||!p.hasEffect(Vorax.STUN)||p.isScoping()||p.getAbilities().getWalkingSpeed()<=0||
+        if(p!=mc.player||!p.hasEffect(Vorax.stun())||p.isScoping()||p.getAbilities().getWalkingSpeed()<=0||
             p.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.MOVEMENT_SPEED)>1.e-6)return;
         float scale=mc.options.fovEffectScale().get().floatValue();
         float raw=event.getFovModifier();

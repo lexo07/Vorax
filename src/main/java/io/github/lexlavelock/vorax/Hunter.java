@@ -19,14 +19,24 @@ import net.minecraft.world.level.*;
 import net.minecraft.world.level.block.*;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.*;
-import net.neoforged.neoforge.event.EventHooks;
+import static io.github.lexlavelock.vorax.CaveReading.Shape.*;
+import static io.github.lexlavelock.vorax.EncounterHistory.Lesson.*;
 
-public final class Hunter extends Monster {
+public final class Hunter extends HunterBase {
     public enum Phase { STALK, ROAR, HUNT, BANK, FLEE, STANDOFF, RETREAT }
     public static final int TALL=0,BENT=1,LOW=2,LOOM=3;
     public static final int IDLE=0,SWIPE=1,POUND=2,HOLD=3,RELEASE=4,SNIFF=5,LISTEN=6,ROARING=7;
     public static final int COIL=8,LEAP=9,LAND=10,BITE=11,SNAP=12,FEED=13;
-    public static final int RAKE=14,REEL=15,MAUL=16;
+    public static final int RAKE=14,REEL=15,MAUL=16,DEVOUR=17;
+    private LastMeal meal;
+    private static final EntityDataAccessor<Integer> REMAINS_ID=data(), MEAL_TIME=data();
+    private static final EntityDataAccessor<org.joml.Vector3f> MORSEL=SynchedEntityData.defineId(Hunter.class,EntityDataSerializers.VECTOR3);
+    int remainsId(){return entityData.get(REMAINS_ID);}
+    int mealAge(){return (int)level().getGameTime()-entityData.get(MEAL_TIME);}
+    Vec3 morsel(){
+        var relative=entityData.get(MORSEL);
+        return new Vec3(relative.x,relative.y,relative.z);
+    }
     static boolean isStrike(int move){return move==SWIPE||move==RAKE||move==REEL||move==MAUL;}
     static int windup(int move){
         return switch(move){case RAKE->8;case REEL->7;case MAUL->8;default->STRIKE;};
@@ -99,7 +109,7 @@ public final class Hunter extends Monster {
     }
     private boolean sturdy(BlockPos pos,Direction out){
         BlockState b=level().getBlockState(pos);
-        return b.isFaceSturdy(level(),pos,out)&&b.getFluidState().isEmpty();
+        return !b.is(Blocks.POINTED_DRIPSTONE)&&b.isFaceSturdy(level(),pos,out)&&b.getFluidState().isEmpty();
     }
     private boolean supports(BlockPos last,Direction forward,Direction side,int row){
         BlockPos jamb=last.relative(side).above(row);
@@ -131,6 +141,13 @@ public final class Hunter extends Monster {
     interface Debris {void emit(Hunter h,BlockPos at,Direction out,int blow);}
     static Debris debris;
     private static final int CHIP=-40;
+    private static final byte FED=-64,HEAD_EATEN=-65;
+    static java.util.function.Consumer<Hunter> headEaten;
+    void notifyHeadBite(ServerPlayer player){
+        if(player.level()==level()&&player.isDeadOrDying()&&!Impact.downed(player))
+            player.connection.send(new net.minecraft.network.protocol.game.ClientboundEntityEventPacket(this,HEAD_EATEN));
+    }
+    int freshBiteUntil;
     private static final EntityDataAccessor<BlockPos> PLUG=SynchedEntityData.defineId(Hunter.class,EntityDataSerializers.BLOCK_POS);
     public org.joml.Vector3f workPoint(){return entityData.get(CONTACT);}
     public int strikeTick(){return entityData.get(STRIKE_TICK);}
@@ -201,6 +218,11 @@ public final class Hunter extends Monster {
         level().broadcastEntityEvent(this,(byte)(-90-sound));
     }
     @Override public void handleEntityEvent(byte event){
+        if(event==HEAD_EATEN){
+            if(headEaten!=null)headEaten.accept(this);
+            return;
+        }
+        if(event==FED){freshBiteUntil=tickCount+160;return;}
         if(event==-90-HURT_CUE){hurtSequence++;return;}
         if(event<=-91&&event>-90-HURT_CUE){
             int sound=-90-event;
@@ -219,7 +241,20 @@ public final class Hunter extends Monster {
     private boolean loudBreach;
     private int nextLock,checkExit,breachUntil;
     private BlockPos exit;
-    private static final EntityDataAccessor<Integer> PEEK=data();
+    private static final EntityDataAccessor<Integer> PEEK=data(), UNHOOK=data();
+    private int retreatDelay;
+    private boolean conceding;
+    int unhookAge(){
+        int start=entityData.get(UNHOOK);
+        return start==Integer.MIN_VALUE?-1:(int)level().getGameTime()-start;
+    }
+    private static final EntityDataAccessor<Integer> CORNER_STEP=data();
+    int cornerStep(){return entityData.get(CORNER_STEP);}
+    // One update per committed step. No coordinates of the prey travel
+    // with it. The client measures the weight transfer from real movement.
+    private void plantStep(Corner edge,Vec3 stride,boolean retreat){
+        entityData.set(CORNER_STEP,CornerStep.encode(edge,stride,retreat));
+    }
     private static final EntityDataAccessor<BlockPos> GRIP_BLOCK=SynchedEntityData.defineId(Hunter.class,EntityDataSerializers.BLOCK_POS);
     private Corner corner,blindCorner;
     private int burstAt,cornerLeapUntil;
@@ -315,7 +350,13 @@ public final class Hunter extends Monster {
     // Signed by the open side of the wall. One loads the inside leg in
     // shadow, two drives it round the lip. No frame-by-frame pose traffic.
     private static final EntityDataAccessor<Integer> CORNER_DRIVE=data();
-    public int cornerDrive(){return entityData.get(CORNER_DRIVE);}
+    // The signed side also carries the width of the cover during the crouch.
+    private static final int PILLAR=3;
+    boolean behindPillar(){return Math.abs(entityData.get(CORNER_DRIVE))==PILLAR;}
+    public int cornerDrive(){
+        int value=entityData.get(CORNER_DRIVE);
+        return Math.abs(value)==PILLAR?Integer.signum(value):value;
+    }
     static final int BREACH_CUE=16,HURT_CUE=17,BREACH_HOLD=64;
     static final double STARE_RANGE=6.0, RUN_SPEED=.433, BOUND_SPEED=.555;
     private int nextBound, untilBound;
@@ -373,18 +414,23 @@ public final class Hunter extends Monster {
     private boolean provoked,feinted,bluff;
     private int openingTicks,openingDelay,observing,attackerUntil;
     private boolean retreatFromCombat;
-    private Vec3 retreatStart;
+    private Vec3 retreatStart,retreatFooting;
     private double hideGap;
     private UUID savedPrey,thrown;
     private int spareUntil,lastClaw;
     private long heardAt=-1,scentAt=-1;
     private Vec3 attention;
     static EntityDataAccessor<Integer> data(){return SynchedEntityData.defineId(Hunter.class,EntityDataSerializers.INT);}
+    private static final float[] EYES={2.44f,1.48f,.49f,3.42f};
     private static final EntityDimensions[] SIZE={
-        EntityDimensions.scalable(.90f,2.94f).withEyeHeight(2.44f),
-        EntityDimensions.scalable(.76f,1.79f).withEyeHeight(1.48f),
-        EntityDimensions.scalable(.76f,.82f).withEyeHeight(.49f),
-        EntityDimensions.scalable(.98f,3.95f).withEyeHeight(3.42f)};
+        GameAccess.size(.90f,2.94f,EYES[0]),
+        GameAccess.size(.76f,1.79f,EYES[1]),
+        GameAccess.size(.76f,.82f,EYES[2]),
+        GameAccess.size(.98f,3.95f,EYES[3])};
+    static float eyeHeightFor(EntityDimensions d){
+        for(int i=0;i<SIZE.length;i++)if(SIZE[i]==d)return EYES[i];
+        return Math.min(EYES[0],GameAccess.height(d)*.83f);
+    }
     private static final Phase[] PHASES=Phase.values();
     private int phaseAge,watchFor,attackAt,nextGrab,nextScan,nextPlan,nextChoice,lost,noPrey,patience,dryTicks;
     private int styleUntil,actionUntil,hesitate,heldTicks,stalls,noiseAt,unreachable;
@@ -402,13 +448,15 @@ public final class Hunter extends Monster {
     private double falling;
     public int searches,visited;
     public Hunter(EntityType<? extends Hunter> type,Level level){super(type,level);xpReward=35;}
-    protected void defineSynchedData(SynchedEntityData.Builder b){
-        super.defineSynchedData(b);
+    @Override void fields(Fields b){
         b.define(LIP,BlockPos.ZERO);b.define(LIP_INFO,-1);b.define(LIP_TIME,0);
         b.define(POSTURE,0);b.define(CORNER_DRIVE,0);b.define(FANG_TIME,0);b.define(BOUND,0);b.define(PULL_MARK,0);
         b.define(GRIP_BLOCK,BlockPos.ZERO);b.define(PEEK,0);b.define(RIM_TIME,0);b.define(RIM_INFO,-1);b.define(RIM,BlockPos.ZERO);
+        b.define(UNHOOK,Integer.MIN_VALUE);
+        b.define(CORNER_STEP,0);
         b.define(PLUG,BlockPos.ZERO);b.define(CONTACT,new org.joml.Vector3f());b.define(STRIKE_TICK,0);b.define(ENTRY,0);b.define(ENTRY_TIME,0);b.define(CAST,new org.joml.Vector3f());
         b.define(BODY,TALL);b.define(SIDE,0);b.define(MOOD,0);b.define(ACT,0);b.define(HANDS,0);b.define(AIM,0);
+        b.define(REMAINS_ID,-1);b.define(MEAL_TIME,0);b.define(MORSEL,new org.joml.Vector3f());
         b.define(EAR,1);b.define(GAZE,-1);b.define(GRADE,0);b.define(CAPTIVE,-1);b.define(ARM,-1);
     }
     // Pose metadata can arrive before the position packet has finished
@@ -417,9 +465,9 @@ public final class Hunter extends Monster {
     private int previousPose;
     private int reportedPose(){int posture=entityData.get(BODY);return posture==4?LOOM:posture;}
     public int body(){return previousPose!=0?previousPose-1:reportedPose();}
-    float pendingWidth(){return SIZE[reportedPose()].width();}
+    float pendingWidth(){return GameAccess.width(SIZE[reportedPose()]);}
     private boolean roomForPose(int posture){
-        return level().noBlockCollision(this,SIZE[posture].makeBoundingBox(position()).deflate(.0005));
+        return GameAccess.clear(level(),this,SIZE[posture].makeBoundingBox(position()).deflate(.0005));
     }
     public int action(){return entityData.get(ACT);}
     public int hands(){return entityData.get(HANDS);}
@@ -441,9 +489,9 @@ public final class Hunter extends Monster {
             if(level().isClientSide){
                 int pose=reportedPose();
                 previousPose=0;
-                if(SIZE[pose].height()>getBbHeight()&&!roomForPose(pose)){
+                if(GameAccess.height(SIZE[pose])>getBbHeight()&&!roomForPose(pose)){
                     for(int i=0;i<SIZE.length;i++)
-                        if(Math.abs(SIZE[i].height()-getBbHeight())<.001){
+                        if(Math.abs(GameAccess.height(SIZE[i])-getBbHeight())<.001){
                             previousPose=i+1;
                             return;
                         }
@@ -463,6 +511,7 @@ public final class Hunter extends Monster {
         float before=getHealth();
         boolean accepted=super.hurt(source,amount);
         if(!accepted||level().isClientSide||!isAlive()||getHealth()>=before)return accepted;
+        if(meal!=null)leaveBody();
         // Leave space for the whole clip at the lowest pitch. Fire, poison
         // and other repeated environmental hits get a longer quiet interval.
         if(!isSilent()&&tickCount-lastInjury>=(source.getEntity()==null?24:VocalTiming.HURT_GAP)){
@@ -482,6 +531,7 @@ public final class Hunter extends Monster {
             if(attacker!=prey&&(phase()==Phase.HUNT||phase()==Phase.ROAR))stage(Phase.STALK);
         }
         if(valid(attacker)){
+            if(quietExit&&phase()==Phase.FLEE)stage(Phase.STALK);
             if(attacker==prey&&(phase()==Phase.ROAR||phase()==Phase.HUNT||phase()==Phase.BANK))
                 recognizeAttacker();
             if(phase()==Phase.HUNT&&attacker==prey){
@@ -521,6 +571,7 @@ public final class Hunter extends Monster {
         super.addAdditionalSaveData(tag);tag.putBoolean("EncounterSpawn",encounterSpawn);tag.putInt("MawAge",tickCount);tag.putInt("MawPhase",phase().ordinal());
         tag.putInt("MawTime",phaseAge);tag.putInt("Watch",watchFor);tag.putInt("Observed",observing);
         tag.putInt("Orbit",orbit);tag.putBoolean("Feinted",feinted);tag.putInt("Stares",stares);
+        if(quietExit)tag.putBoolean("QuietExit",true);
         if(lastKnown!=null){
             tag.putLong("Trail",BlockPos.containing(lastKnown).asLong());
             if(prey!=null||savedPrey!=null)tag.putUUID("Quarry",prey!=null?prey.getUUID():savedPrey);
@@ -538,6 +589,7 @@ public final class Hunter extends Monster {
         int saved=tag.getInt("MawPhase");
         boolean stare=saved==Phase.STANDOFF.ordinal(),retreat=saved==Phase.RETREAT.ordinal();
         entityData.set(MOOD,stare||retreat?Phase.STALK.ordinal():Mth.clamp(saved,0,4));
+        quietExit=phase()==Phase.FLEE&&tag.getBoolean("QuietExit");
         phaseAge=stare||retreat?0:tag.getInt("MawTime");watchFor=tag.getInt("Watch");
         observing=Mth.clamp(tag.getInt("Observed"),0,20*3600);
         orbit=Integer.signum(tag.getInt("Orbit"));feinted=tag.getBoolean("Feinted");stares=tag.getInt("Stares");
@@ -552,8 +604,8 @@ public final class Hunter extends Monster {
             fit(Vec3.ZERO,Direction.DOWN);
         }
     }
-    // Keep observations private to this encounter and separated by quarry.
-    // Only the last few active players need a record. None is serialized.
+    // Only the last few active players need a trail. On changing quarry,
+    // carry over neither positions nor the current decision.
     private final LinkedHashMap<UUID,PursuitMemory> memories=new LinkedHashMap<>();
     private PursuitMemory habits=new PursuitMemory();
     private BlockPos lead,flank;
@@ -594,6 +646,7 @@ public final class Hunter extends Monster {
         var selected=memories.remove(key);
         if(selected==null||tickCount-selected.lastActive>20*Vorax.MEMORY.get()){
             selected=new PursuitMemory();
+            selected.history.start(player);
             selected.orbit=orbit==0?(random.nextBoolean()?1:-1):orbit;
             if(reloaded){
                 selected.feinted=feinted;selected.stares=stares;
@@ -604,6 +657,7 @@ public final class Hunter extends Monster {
         memories.put(key,selected);
         crossing=null;expectingLook=false;listenAcross=0;tailUntil=0;
         habits=selected;
+        terrain=CaveReading.Shape.UNKNOWN;
         habits.resume(tickCount);
         pacingPick=false;nextPick=0;checkedBreak=-1;
         feinted=habits.feinted;stares=habits.stares;
@@ -805,7 +859,8 @@ public final class Hunter extends Monster {
             Vec3 eyes=spot.add(0,1.45,0);
             if(!Encounter.clear(level(),position().add(0,1.45,0),eyes,this))continue;
             double seen=look.dot(spot.subtract(lastKnown).normalize());
-            boolean cover=!Encounter.clear(level(),eyes,prey.getEyePosition(),this);
+            if(!s.clearPose(q,4))continue;
+            boolean cover=Surface.cover(this,eyes,prey.getEyePosition());
             double score=-level.getBrightness(LightLayer.BLOCK,q)*(cautious?2:1.3) -seen*(cautious?6:2)
                     +(hand==orbit?1.8:0)+(cover?(cautious?9:2):0)+(i<2?.45:0);
             if(score>best){best=score;flank=q;}
@@ -907,10 +962,12 @@ public final class Hunter extends Monster {
         forgetWork();heardAt=scentAt=-1;attention=null;nextSense=tickCount+26;
         if(action()==SNIFF||action()==LISTEN)act(IDLE,0);
     }
-    private boolean leavingCombat;
+    private boolean leavingCombat,quietExit;
     private void stage(Phase phase){
         if(phase()==phase)return;
         boolean committed=phase()==Phase.ROAR||phase()==Phase.STANDOFF;
+        if(phase!=Phase.FLEE)quietExit=false;
+        if(phase==Phase.HUNT||phase==Phase.ROAR)habits.watchUntil=0;
         forgetTactic();
         if(phase==Phase.FLEE)leavingCombat=phase()==Phase.HUNT||phase()==Phase.BANK||
             phase()==Phase.RETREAT&&retreatFromCombat;
@@ -1125,11 +1182,13 @@ public final class Hunter extends Monster {
         act(LISTEN,26);nextSense=tickCount+74+random.nextInt(44);
         return true;
     }
+    static java.util.function.Consumer<Hunter> clientTick;
     @Override public void tick(){
         super.tick();
         if(previousPose!=0&&roomForPose(reportedPose())){
             previousPose=0;refreshDimensions();
         }
+        if(level().isClientSide&&clientTick!=null)clientTick.accept(this);
         if(!level().isClientSide&&isAlive()&&action()==SNIFF){
             int remaining=actionUntil-tickCount;
             if(remaining==BREATH_TICKS||remaining==2*BREATH_TICKS)vocal(SNIFF_CUE);
@@ -1226,7 +1285,7 @@ public final class Hunter extends Monster {
     private record Candidate(ServerPlayer player,Encounter.Noise sound,Vec3 point,
                              boolean wet,double minimum){}
     private void choose(ServerLevel l,List<ServerPlayer> candidates){
-        if(candidates.size()==1&&candidates.getFirst()==prey&&valid(prey))return;
+        if(candidates.size()==1&&candidates.get(0)==prey&&valid(prey))return;
         var options=new ArrayList<Candidate>(4);
         for(ServerPlayer player:candidates){
             if(!valid(player))continue;
@@ -1257,7 +1316,7 @@ public final class Hunter extends Monster {
         }
         if(options.size()>1&&options.stream().anyMatch(c->!c.player.isCreative()))
             options.removeIf(c->c.player.isCreative());
-        if(options.isEmpty()||options.size()==1&&options.getFirst().player==prey)return;
+        if(options.isEmpty()||options.size()==1&&options.get(0).player==prey)return;
         options.sort(Comparator.comparingDouble(Candidate::minimum));
         Candidate pick=null;
         double best=Double.POSITIVE_INFINITY;
@@ -1330,6 +1389,96 @@ public final class Hunter extends Monster {
         provoked=closing=cling=false;forgetAim();lookAtPrey(false);
         act(IDLE,0);phaseAge=noPrey=lost=watchFor=0;
     }
+    void killedPlayer(ServerPlayer victim){
+        if(isAlive()&&victim.level()==level()&&distanceToSqr(victim)<15*15)
+            meal=new LastMeal(victim,tickCount);
+    }
+    private void leaveBody(){
+        if(meal.claimed){clearPath();goal=null;closing=false;nextPlan=nextScan=0;}
+        if(action()==DEVOUR)act(IDLE,0);
+        entityData.set(REMAINS_ID,-1);
+        meal=null;
+    }
+    private boolean feedAtBody(ServerLevel level){
+        LastMeal f=meal;
+        int age=tickCount-f.death,t=f.started<0?-1:tickCount-f.started;
+        boolean bite=LastMeal.contact(t);
+        if(t>=LastMeal.END||!f.refresh(level,tickCount,bite))return false;
+        if(!f.claimed){
+            // A release, a landing or a bite must finish first.
+            if(valid(prey)||held!=null||strikeTarget!=null&&valid(strikeTarget))return false;
+            if(isStrike(action())||action()==RELEASE||age<5||f.body==null)return age<35;
+            if(!stable()||!upright())return age<40;
+            waitForPrey();f.claimed=true;
+            entityData.set(REMAINS_ID,f.id);
+        }
+        if(age%6==0)for(ServerPlayer p:level.players()){
+            if(valid(p)&&distanceToSqr(p)<12*12&&see(p))return false;
+        }
+        if(f.body==null||distanceToSqr(f.body)>15*15)return false;
+        Vec3 delta=f.body.subtract(position());
+        double gap=delta.horizontalDistance();
+        boolean reach=Math.abs(delta.y)<.86&&gap<1.6&&
+            Encounter.clear(level,position().add(0,.88,0),f.body.add(0,.11,0),this);
+        if(t<0){
+            if(age>LastMeal.SETTLE+44)return false;
+            // A thrown body can tumble down a slope for several seconds.
+            // Its first anchor is the player's death position, not a meal.
+            if(f.still<3){
+                if(edge==null){clearPath();goal=null;}
+                else walk(.15);
+                face(f.body);return age<LastMeal.SETTLE;
+            }
+            if(!reach||gap>LastMeal.REACH){
+                if(reach&&stable()&&stepTo(f.body,.108))return true;
+                if(tickCount>=f.nextPlan){
+                    f.nextPlan=tickCount+21;
+                    Surface map=new Surface(level);
+                    BlockPos floor=f.beside(this,map);
+                    if(floor==null)return ++f.failedPlans<4;
+                    if(floor.equals(blockPosition())){
+                        f.nextPlan=tickCount+1;
+                        return stepTo(map.feet(floor),.105);
+                    }
+                    var route=map.find(blockPosition(),floor,false,Math.min(100,Vorax.BUDGET.get()));
+                    searches++;visited+=route.expanded();
+                    if(!route.reached()||route.steps().isEmpty()||route.steps().size()>19)return ++f.failedPlans<4;
+                    f.failedPlans=0;
+                    takeRoute(floor,route,f.nextPlan);
+                    closing=true;
+                }
+                walk(.19);return true;
+            }
+            face(f.body);clearPath();goal=null;
+            if(!stable()||!upright())return true;
+            // Step in until the far shoulder is within reach. On a ledge
+            // stay on the last supported foothold and reach from there.
+            if(gap>1.15&&stepTo(f.body,Math.min(.106,gap-1.10)))return true;
+            if(gap<.98){
+                Vec3 away=gap<.01?getLookAngle():delta;
+                if(groundedStep(away.multiply(1,0,1).normalize().scale(-.106)))return true;
+                if(gap<.68)return false;
+            }
+            if(age<14||Math.abs(Mth.wrapDegrees((float)Math.toDegrees(Math.atan2(-delta.x,delta.z))-yBodyRot))>13)return true;
+            f.started=tickCount;act(DEVOUR,LastMeal.END);
+            entityData.set(MEAL_TIME,(int)level.getGameTime());
+            entityData.set(MORSEL,delta.toVector3f());
+            return true;
+        }
+        if(!reach||gap<.56||!stable()||action()!=DEVOUR)return false;
+        if(t%4==0&&t<=LastMeal.LAST){
+            Vec3 focus=t>=72?f.head(this).subtract(position()):delta;
+            if(focus.distanceToSqr(morsel())>.018)entityData.set(MORSEL,focus.toVector3f());
+        }
+        face(position().add(morsel()));
+        if(bite){
+            if(t==LastMeal.TEAR||t==LastMeal.LAST)f.tear(level,this,t==LastMeal.LAST);
+            level.broadcastEntityEvent(this,FED);
+            if(!isSilent())level.playSound(null,f.body.x,f.body.y+.18,f.body.z,Vorax.BITE.get(),
+                SoundSource.HOSTILE,t==LastMeal.TEAR?1.95f:1.62f,t==LastMeal.TEAR?.76f:.85f+random.nextFloat()*.11f);
+        }
+        return true;
+    }
     protected void customServerAiStep(){
         ServerLevel l=(ServerLevel)level();
         intent=Vec3.ZERO;nextPullMark=0;phaseAge++;
@@ -1391,10 +1540,21 @@ public final class Hunter extends Monster {
             if(track&&tickCount>=actionUntil-12)face(prey.position());
             return;
         }
+        if(meal!=null){
+            if(feedAtBody(l))return;
+            leaveBody();
+        }
         restoreTrail(l);
         if(phase()==Phase.FLEE){
             if(phaseAge%8==0){
-                if(phaseAge>=24){
+                if(quietExit){
+                    // Let a quiet departure finish, even with a noisy miner
+                    // behind us. Being followed into reach breaks the truce.
+                    if(valid(prey)&&distanceToSqr(prey)<STARE_RANGE*STARE_RANGE&&see(prey)){
+                        visible=hasSeen=true;lastKnown=prey.position();lastEvidence=tickCount;
+                        lookAtPrey(true);challenge();return;
+                    }
+                }else if(phaseAge>=24){
                     if(!valid(prey))scan(l);
                     if(valid(prey)&&!Wading.swimming(prey)){
                         visible=see(prey);
@@ -1414,7 +1574,7 @@ public final class Hunter extends Monster {
             }
             if(phaseAge<11||tickCount<withdrawUntil)return;
             if(tickCount>=nextChoice)shade(true);
-            walk(.30);return;
+            walk(quietExit?.204:.30);return;
         }
         if(tickCount<quietUntil){
             // A dismissed command spawn can rest, but a fresh sighting
@@ -1552,7 +1712,10 @@ public final class Hunter extends Monster {
         int memory=20*Vorax.MEMORY.get();
         boolean followingRoute=connected&&edge!=null&&tickCount-lastWalk<=2&&stalls==0&&exit==null;
         if(lost>memory&&tickCount-lastEvidence>memory&&block==null&&tickCount>=breachUntil&&
-            !(followingRoute&&tickCount-lastEvidence<memory+100)){stage(Phase.FLEE);return;}
+            !(followingRoute&&tickCount-lastEvidence<memory+100)){
+            if(hasSeen)habits.history.learn(prey,ESCAPED);
+            stage(Phase.FLEE);return;
+        }
         // Recover from the last two-handed blow before moving into the gap.
         if(action()==POUND&&block==null&&tickCount<breachUntil)return;
         if(!visible&&lost>=24&&tickCount-lastEvidence>24&&block==null&&tickCount>=breachUntil&&
@@ -1592,7 +1755,7 @@ public final class Hunter extends Monster {
             // the grip for a bite above a shaft or a flooded floor.
             double drop=getY()-lastKnown.y;
             if(drop>0&&drop<=1.1&&space(getBoundingBox().expandTowards(0,-drop,0))&&
-                !level().noBlockCollision(this,getBoundingBox().deflate(.18,0,.18).move(0,-drop-.06,0))){
+                !GameAccess.clear(level(),this,getBoundingBox().deflate(.18,0,.18).move(0,-drop-.06,0))){
                 clearPath();entityData.set(SIDE,Direction.DOWN.ordinal());
                 return;
             }
@@ -1700,7 +1863,7 @@ public final class Hunter extends Monster {
     private boolean groundedStep(Vec3 move){
         AABB feet=getBoundingBox().move(move);
         if(!level().getWorldBorder().isWithinBounds(feet)||!space(getBoundingBox().expandTowards(move))||
-            level().noBlockCollision(this,feet.deflate(.22,0,.22).move(0,-.08,0))||
+            GameAccess.clear(level(),this,feet.deflate(.22,0,.22).move(0,-.08,0))||
             Wading.blocked(level(),feet.move(0,-.08,0)))return false;
         intent=move;
         return true;
@@ -1871,7 +2034,7 @@ public final class Hunter extends Monster {
     private boolean stable(){
         if(side()!=Direction.DOWN||grade()!=0||entry()!=0||bracing())return false;
         if(edge!=null&&(edge.face()!=Direction.DOWN||edge.grade()!=0))return false;
-        return onGround()||tickCount<=2&&!level().noBlockCollision(this,getBoundingBox().move(0,-.04,0));
+        return onGround()||tickCount<=2&&!GameAccess.clear(level(),this,getBoundingBox().move(0,-.04,0));
     }
     private boolean eyeContact(double gap){
         return visible&&gap<=24&&inView(.962,.966);
@@ -1943,7 +2106,8 @@ public final class Hunter extends Monster {
     private WatchPost post;
     private int settledAt,duckAt,postUntil,nextLip,hiddenUntil;
     private BlockPos intercept,turnBack;
-    private int interceptUntil,waitAtExit,reverseAt,reverseUntil,burstUntil;
+    private Corner returnEdge;
+    private int interceptUntil,waitAtExit,heardReturn,reverseAt,reverseUntil,burstUntil;
     private Vec3 backTrail;
     private long lastRest=-1;
 
@@ -1953,7 +2117,12 @@ public final class Hunter extends Monster {
         if(watchSignal()!=0)entityData.set(POSTURE,0);
     }
     private void forgetTactic(){
-        releasePost();intercept=turnBack=null;backTrail=null;
+        retreatDelay=0;
+        conceding=false;
+        if(entityData.get(UNHOOK)!=Integer.MIN_VALUE)entityData.set(UNHOOK,Integer.MIN_VALUE);
+        entityData.set(CORNER_STEP,0);
+        releasePost();intercept=turnBack=null;backTrail=null;returnEdge=null;
+        reveal=null;holdDoorUntil=0;overstep=0;
         waitAtExit=reverseAt=reverseUntil=burstUntil=hiddenUntil=pickPause=0;
     }
     private void shadowAgain(){
@@ -2061,71 +2230,104 @@ public final class Hunter extends Monster {
 
     // Slip back toward a real, witnessed entrance. The route has to stay
     // on the far side of the player and have cover along the approach.
+    private void abandonReturn(){
+        if(returnEdge!=null&&corner==returnEdge)tuckAway();
+        returnEdge=null;intercept=null;backTrail=null;waitAtExit=0;
+        entityData.set(POSTURE,0);
+        clearPath();goal=null;
+        nextCover=nextChoice=tickCount+7;
+    }
     private boolean guardReturn(ServerLevel level,double gap,boolean caught){
         if(intercept!=null){
-            if(waitAtExit!=0&&visible&&gap<7.5&&!Wading.swimming(prey)){
-                // The caver actually came back. The waiting pose provides
-                // the wind-up, but contact still needs a real launch path.
-                if(gap>STARE_RANGE||!springAtPrey(3))challenge();
+            if(returnEdge==null){abandonReturn();return false;}
+            // Anchor the ambush to evidence: a returning footstep or a
+            // glimpse much nearer the entrance than the original work site.
+            boolean returning=waitAtExit!=0&&(visible||tickCount-lastEvidence<14)&&
+                position().distanceTo(lastKnown)+2.35<position().distanceTo(backTrail);
+            if(returning&&watchSignal()!=WatchPost.READY){
+                heardReturn=tickCount;
+                interceptUntil=HuntingTrail.extendWait(waitAtExit,interceptUntil,tickCount);
+            }
+            // He only gets to read a reaction through an actual eye line.
+            // Someone stopping to aim can spoil even a prepared ambush.
+            if(waitAtExit!=0&&peekSide()!=0&&!provoked){
+                eyeTicks=caught&&tickCount>=exposeAt+13?eyeTicks+1:0;
+                if(eyeTicks>=7&&(eyeTicks-7)%6==0){
+                    var response=readCorner(level,gap);
+                    if(response!=Corner.Response.BREAK){hideAtCorner(response);return true;}
+                }
+            }
+            boolean exposed=returning&&caught&&gap<13&&tickCount-heardReturn>=7;
+            boolean heardNear=returning&&heardAt>=level.getGameTime()-5&&
+                lastKnown.distanceToSqr(Vec3.atBottomCenterOf(returnEdge.mouth()))<5.6*5.6;
+            if(waitAtExit!=0&&(visible&&(gap<7.5||returning&&gap<9.65||exposed)||heardNear)&&
+                (!visible||!Wading.swimming(prey))){
+                // Release the grip, clear the jamb and only then test the
+                // leap. A sound can draw him out, never authorize a hit.
+                if(visible)habits.history.learn(prey,RETURNED);
+                Corner screen=returnEdge;
+                retreatFromCombat=false;
+                stage(Phase.RETREAT);
+                blindCorner=screen;withdrawUntil=0;seenWithdrawing=false;pillar=false;
+                burstAt=tickCount;goal=screen.mouth();nextPlan=0;
+                entityData.set(CORNER_DRIVE,screen.side());
+                face(Vec3.atBottomCenterOf(goal));
                 return true;
             }
-            if(caught||gap<7.5||gap>27||!intercept.equals(goal)||tickCount>=interceptUntil||
+            if(waitAtExit!=0&&lastEvidence==tickCount&&heardAt>=level.getGameTime()-4&&nearWork())
+                interceptUntil=HuntingTrail.extendWait(waitAtExit,interceptUntil,tickCount);
+            if(provoked||caught&&!returning&&waitAtExit==0||gap<7.5||gap>27||!intercept.equals(goal)||tickCount>=interceptUntil||
                lastKnown.distanceToSqr(backTrail)>13*13||tickCount-lastEvidence>124||
                !level.hasChunkAt(intercept)||unreachable>0){
-                intercept=null;backTrail=null;clearPath();goal=null;
-                nextCover=nextChoice=tickCount+7;return false;
+                abandonReturn();return false;
             }
             if(waitAtExit==0){
-                if(!atRestPoint(intercept,.32)){
-                    if(edge==null&&path.isEmpty()){intercept=null;goal=null;clearPath();return false;}
+                if(!atRestPoint(intercept,.014)){
+                    if(stable()&&atRestPoint(intercept,.60)&&stepTo(Vec3.atBottomCenterOf(intercept),.116))return true;
+                    if(edge==null&&path.isEmpty()){abandonReturn();return false;}
                     walk(.207);return true;
                 }
+                if(!stable()||!upright()){abandonReturn();return false;}
                 clearPath();waitAtExit=tickCount;
-                interceptUntil=tickCount+92+random.nextInt(118);
-                if(action()==IDLE){pointEar(lastKnown);act(LISTEN,23);}
+                interceptUntil=tickCount+126+random.nextInt(84);
+                corner=returnEdge;exposeAt=tickCount+10;
             }
-            face(lastKnown);
+            if((tickCount-waitAtExit)%12==0&&!returnEdge.returnWall(new Surface(level))){
+                abandonReturn();return false;
+            }
+            entityData.set(POSTURE,returning?WatchPost.READY:WatchPost.GUARD);
+            faceCover();
+            if(peekSide()==0&&tickCount>=waitAtExit+3)plantAtCorner();
             return true;
         }
+        boolean circling=tickCount<habits.flankAfterBluff;
+        boolean branch=terrain==FORK||terrain==POCKET;
         if(caught||gap<10||gap>23||!stable()||tickCount-lastEvidence>48||!hasSeen||
            !upright()||visible&&(habits.watching()||habits.running())||roaming!=null||pacingPick||
            corner!=null||crossing!=null||shelter!=null||action()!=IDLE||
-           !nearWork()&&tickCount>=hiddenUntil&&(!visible||openingTicks<14))return false;
+           !circling&&!nearWork()&&tickCount>=hiddenUntil&&(!visible||openingTicks<(branch?7:14)))return false;
         var memory=habits.trail;
-        Vec3 way=memory.wayBack(tickCount,lastKnown);
+        if(!memory.mayDivert(tickCount))return false;
+        Vec3 threshold=habits.cave.entrance(tickCount,lastKnown);
+        Vec3 way=threshold!=null?threshold:memory.wayBack(tickCount,lastKnown);
         if(way==null)return false;
         memory.defer(tickCount+74);
-        if(tickCount>=hiddenUntil&&random.nextFloat()>.55f)return false;
+        float chance=.48f+(branch||threshold!=null?.23f:0)+
+            .11f*habits.history.strength(RETURNED)+.09f*habits.history.strength(ESCAPED);
+        if(!circling&&tickCount>=hiddenUntil&&random.nextFloat()>Math.min(.91f,chance))return false;
         var map=new Surface(level);
-        BlockPos choice=null;
-        double best=Double.NEGATIVE_INFINITY;
-        // Hide beside the way out. Leave the passage itself open.
-        Vec3 forward=lastKnown.subtract(way).multiply(1,0,1).normalize();
-        Vec3 across=new Vec3(-forward.z,0,forward.x);
-        for(int side:new int[]{orbit,-orbit})for(int depth=-2;depth<=2;depth++){
-            var q=map.nearFloor(BlockPos.containing(way.add(across.scale(1.85*side)).add(forward.scale(depth))),1);
-            if(q==null||!map.open(q.above())||!Forage.dark(level,q))continue;
-            Vec3 dest=map.feet(q);double span=dest.distanceTo(position());
-            if(span<2.2||span>18||dest.distanceToSqr(lastKnown)<10.6*10.6)continue;
-            if(!Encounter.clear(level,dest.add(0,1.35,0),way.add(0,1.36,0),this))continue;
-            boolean hidden=!Encounter.clear(level,dest.add(0,1.36,0),lastKnown.add(0,1.46,0),this);
-            double score=(hidden?9:0)-span*.38-level.getBrightness(LightLayer.BLOCK,q);
-            if(score>best){best=score;choice=q;}
-        }
-        if(choice==null)return false;
+        Corner wall=Corner.onReturn(this,map,way,lastKnown,orbit);
+        if(wall==null)return false;
+        BlockPos choice=wall.feet();
         var route=map.find(blockPosition(),choice,false,Math.min(124,Vorax.BUDGET.get()));
         searches++;visited+=route.expanded();
         if(!route.reached()||route.steps().size()>20||route.steps().isEmpty())return false;
-        int index=0;
-        boolean screened=false;
         for(var step:route.steps()){
-            if(step.face()!=Direction.DOWN||step.feet().distanceToSqr(lastKnown)<9.85*9.85||
+            if(step.face()!=Direction.DOWN||step.feet().distanceToSqr(lastKnown)<(threshold==null?9.85*9.85:8.45*8.45)||
                 !map.open(step.pos().above()))return false;
-            if(!screened&&(step.pos().equals(choice)||index++%3==0))
-                screened=!Encounter.clear(level,step.feet().add(0,1.45,0),lastKnown.add(0,1.45,0),this);
         }
-        if(!screened)return false;
-        intercept=choice;backTrail=lastKnown;waitAtExit=openingTicks=0;
+        returnEdge=wall;intercept=choice;backTrail=lastKnown;waitAtExit=openingTicks=0;
+        habits.flankAfterBluff=0;
         interceptUntil=tickCount+159;
         memory.defer(tickCount+460);
         takeRoute(choice,route,interceptUntil);
@@ -2194,6 +2396,23 @@ public final class Hunter extends Monster {
     }
 
 
+    private int nextJamb;
+    // The spawn route may already run beside the opening. Catch that
+    // opportunity before rounding the bend, without planning another route.
+    private void passingCorner(){
+        if(tickCount<nextJamb||!upright()||entry()!=0||bracing())return;
+        nextJamb=tickCount+7;
+        Vec3 bearing=lastKnown.subtract(position());
+        Direction front=Direction.getNearest(bearing.x,0,bearing.z);
+        if(!sturdy(blockPosition().relative(front,2).above(),front.getOpposite()))return;
+        var map=new Surface(level());
+        var here=Corner.find(this,map,lastKnown,lastCorner,orbit,heardAt<0,nearWork(),0);
+        if(here==null||!atRestPoint(here.feet(),.54))return;
+        clearPath();goal=planned=here.feet();corner=here;coverFocus=lastKnown;
+        closing=cling=false;unreachable=eyeTicks=creepUntil=0;
+        coverUntil=tickCount+162;nextCover=tickCount+66;
+    }
+
     private boolean seekCover(){
         nextCover=tickCount+54+random.nextInt(22);
         Surface s=new Surface(level());
@@ -2202,15 +2421,17 @@ public final class Hunter extends Monster {
         Vec3 focus=!visible&&nearWork()&&lastKnown.equals(workSite)
             ?workSite.add(0,Math.clamp(getY()+1.5-workSite.y,-1,1)-1.54,0):lastKnown;
         boolean work=!visible&&workSite!=null&&workSite.equals(lastKnown);
+        boolean overlook=visible&&getY()-focus.y>2.4&&stable();
+        if(overlook&&findPost(s,focus))return true;
         Corner choice=Corner.find(this,s,focus,lastCorner,orbit,!hasSeen&&heardAt<0,work);
-        if(choice==null)return findPost(s,focus);
+        if(choice==null)return !overlook&&findPost(s,focus);
         var route=s.find(blockPosition(),choice.feet(),false,Math.min(128,Vorax.BUDGET.get()));
         searches++;visited+=route.expanded();
-        if(!route.reached()||route.steps().size()>16)return findPost(s,focus);
+        if(!route.reached()||route.steps().size()>16)return !overlook&&findPost(s,focus);
         double floor=Math.min(11.7,position().distanceTo(lastKnown)-.25);
         var shadow=s.inShade(route,blockPosition(),lastKnown,orbit,floor);
         if(shadow.steps().size()<=16)route=shadow;
-        for(var step:route.steps())if(step.face()!=Direction.DOWN||step.feet().distanceTo(lastKnown)<floor)return findPost(s,focus);
+        for(var step:route.steps())if(step.face()!=Direction.DOWN||step.feet().distanceTo(lastKnown)<floor)return !overlook&&findPost(s,focus);
         clearPath();corner=choice;coverFocus=focus;cling=false;unreachable=0;connected=true;
         goal=planned=choice.feet();path=route.steps();nextPlan=tickCount+30;
         coverUntil=tickCount+162;eyeTicks=0;creepUntil=0;
@@ -2246,9 +2467,17 @@ public final class Hunter extends Monster {
         return true;
     }
     private void beginStare(double gap){
+        // They held their ground through a full stare and caught us in
+        // the same place again. Do not loop the same call and idle pose.
+        if(habits.sameStare(tickCount,position(),lastKnown)){
+            if(habits.watchUntil>0&&natural()&&gap>9){
+                stage(Phase.FLEE);quietExit=true;
+            }else if(!beginRetreat(gap))challenge();
+            return;
+        }
         habits.stares=++stares;stareFor=gap<11.6?69+random.nextInt(36):53+random.nextInt(42);
         // A player who keeps turning to confront it is easier to lure.
-        bluff=!feinted&&random.nextFloat()<(habits.pressing()?.88f:habits.watchful()?.74f:.43f);
+        bluff=!feinted&&random.nextFloat()<(habits.pressing()||habits.history.strength(FOLLOWED)>0?.88f:habits.watchful()?.74f:.43f);
         stage(Phase.STANDOFF);
         stareLimit=STARE_RANGE;
         rushOnBreak=random.nextInt(4)==0;
@@ -2319,6 +2548,7 @@ public final class Hunter extends Monster {
                 if(body==null||!z.hurt(damageSources().mobAttack(this),Math.max(80,z.getMaxHealth()*4))||!z.isDeadOrDying())return false;
                 // Vanilla damage, death hooks and loot have run. Replace only the death pose.
                 if(l.addFreshEntity(body))z.discard();
+                l.broadcastEntityEvent(this,FED);
                 f.meal=null;
                 nextMeal=tickCount+600+random.nextInt(301);
                 lookAtPrey(false);
@@ -2440,7 +2670,7 @@ public final class Hunter extends Monster {
         if(tailAt!=tickCount-1||tickCount>=tailUntil)tailUntil=0;
         if(tailUntil==0&&(tickCount<habits.nextTail||gap<13.6||gap>19.8||
                 drift.horizontalDistanceSqr()<.063*.063||!habits.walkingAway(tickCount,position())))return false;
-        if(!visible||caught||gap<12.15||gap>21||corner!=null||shelter!=null||crossing!=null||
+        if(!visible||caught||gap<(overstep>0&&tailUntil!=0?10.95:12.15)||gap>21||corner!=null||shelter!=null||crossing!=null||
             exit!=null||tickCount<pauseUntil||unreachable!=0||action()!=IDLE||!stable()||!upright()||
             Wading.swimming(prey)||prey.isCrouching()||prey.isSprinting()||
             Math.abs(lastKnown.y-getY())>1.1||
@@ -2451,7 +2681,7 @@ public final class Hunter extends Monster {
             tailUntil=tickCount+62+random.nextInt(24);
             habits.nextTail=tailUntil+220+random.nextInt(140);
             forgetAim();clearPath();closing=true;cling=false;
-            stoppedAt=0;trailingSpeed=.119;
+            stoppedAt=overstep=0;trailingSpeed=.119;
         }
         tailAt=tickCount;
         Vec3 step=habits.walkingStep(tickCount);
@@ -2461,8 +2691,21 @@ public final class Hunter extends Monster {
                 stoppedAt=tickCount;
             }
             int settle=tickCount-stoppedAt;
-            if(settle==2)tailUntil=tickCount+23+random.nextInt(17);
+            if(settle==2){
+                tailUntil=tickCount+23+random.nextInt(17);
+                int stops=habits.history.strength(STOPPED);
+                if(stops>0&&!habits.offeredStride&&gap>13&&goal!=null&&connected&&
+                   (edge!=null||!path.isEmpty())){
+                    habits.offeredStride=true;
+                    if(random.nextInt(10)<2+2*stops)overstep=13+random.nextInt(7);
+                }
+            }
+            if(settle<overstep&&gap>11.32&&goal!=null&&connected&&(edge!=null||!path.isEmpty())){
+                if(settle==8)habits.history.spend(prey,STOPPED);
+                walk(trailingSpeed*(1-.85*smooth((settle-5.)/(overstep-5.))));return true;
+            }
             if(settle>=6||gap<12.45||goal==null){
+                if(settle==10&&overstep==0)habits.history.learn(prey,STOPPED);
                 face(lastKnown);return true;
             }
             walk(trailingSpeed*(1-settle*settle/36.0));return true;
@@ -2471,7 +2714,7 @@ public final class Hunter extends Monster {
         // direction with the observed walk even during catch-up. A turn
         // or a sustained sprint cancels the approach immediately.
         double pace=step.horizontalDistance();
-        if(stoppedAt!=0&&tickCount-stoppedAt<=2)stoppedAt=0;
+        if(stoppedAt!=0&&tickCount-stoppedAt<=2)stoppedAt=overstep=0;
         if(stoppedAt!=0||pace>.272||pace<.069||step.dot(drift)<.57*pace*drift.horizontalDistance()){
             tailUntil=0;return false;
         }
@@ -2539,7 +2782,7 @@ public final class Hunter extends Monster {
                 habits.working(level.getGameTime(),lastKnown)||openingTicks>18)return false;
             boolean turned=tickCount<creepUntil;
             if(!turned&&(tickCount<nextChoice||observing<65||tickCount<pauseUntil||
-                !habits.watchful()&&!habits.running()))return false;
+                terrain!=FORK&&!habits.watchful()&&!habits.running()))return false;
             habits.nextCrossing=tickCount+55;
             crossing=Corner.crossing(this,new Surface(level),prey.getEyePosition(),prey.getLookAngle(),
                 habits.heading(),orbit);
@@ -2710,6 +2953,85 @@ public final class Hunter extends Monster {
     }
     private int nextPick;
 
+    private CaveReading.Shape terrain=CaveReading.Shape.UNKNOWN;
+    private Vec3 reveal,stepFrom;
+    private int revealAt,overstep,holdDoorUntil;
+
+    // Let the head remain in sight as the outside foot takes the weight.
+    // The hand releases only once the shoulders have started clearing the
+    // return wall. An obstructed or unsupported step cancels the bluff.
+    private boolean stepIntoView(double gap){
+        if(reveal==null){
+            if(habits.offeredReveal||gap<11.8||gap>20||!stable()||!upright()||
+               Wading.swimming(prey)||habits.pressing())return false;
+            int hid=habits.history.strength(HID);
+            if(hid==0)return false;
+            habits.offeredReveal=true;
+            if(random.nextInt(10)>=2+2*hid)return false;
+            var outside=corner.feet().relative(corner.openSide());
+            Vec3 dest=Vec3.atBottomCenterOf(outside).relative(corner.forward(),.23);
+            Vec3 step=dest.subtract(position());
+            if(Math.abs(step.y)>.05||!space(getBoundingBox().expandTowards(step))||
+               !Encounter.clear(level(),dest.add(0,getEyeHeight(),0),prey.getEyePosition(),this)||
+               !groundedStep(step))return false;
+            intent=Vec3.ZERO;
+            stepFrom=position();reveal=dest;revealAt=tickCount;
+            plantStep(corner,step,false);
+        }
+        int age=tickCount-revealAt;
+        // stepTo follows the floor. A small difference in tread height
+        // must not keep the horizontal step waiting for a vertical move.
+        double left=CornerStep.remaining(position(),reveal);
+        if(!visible||gap<8.8||gap>23||!stable()||age>40||!inView(.87,.87)){
+            entityData.set(CORNER_STEP,0);
+            reveal=null;return false;
+        }
+        if(corner!=null){
+            faceCover();
+            if(left<.35&&Encounter.clear(level(),getEyePosition(),prey.getEyePosition(),this)){
+                tuckAway();withdrawUntil=0;
+            }
+        }else face(lastKnown);
+        if(left<.00025){
+            reveal=null;
+            habits.history.spend(prey,HID);
+            if(corner!=null){tuckAway();withdrawUntil=0;}
+            beginStare(gap);
+            return true;
+        }
+        // Load the inside knee, cross the gap and brake over the outside
+        // foot. Moving by a fraction of this particular opening also works
+        // when path following stopped a little short of the corner.
+        double travel=smooth((age-2)/22.);
+        if(age<3)return true;
+        Vec3 next=stepFrom.lerp(reveal,travel);
+        if(CornerStep.remaining(position(),next)<.00016||stepTo(next,.112))return true;
+        entityData.set(CORNER_STEP,0);reveal=null;return false;
+    }
+
+    // A caver at the end of a cut can still dig out or turn and confront
+    // us. Hold only an approach we can see, once, and abandon the guess
+    // as soon as the geometry, sound or direction of travel changes.
+    private boolean holdApproach(double gap){
+        if(holdDoorUntil!=0){
+            if(tickCount<holdDoorUntil&&visible&&terrain==POCKET&&gap>7.6&&gap<17&&
+               !habits.running()&&!eyeContact(gap)&&stable()){
+                face(lastKnown);return true;
+            }
+            holdDoorUntil=0;
+            if(action()==LISTEN)act(IDLE,0);
+        }
+        if(terrain!=POCKET||!visible||gap<9||gap>16||habits.nextPause>tickCount||
+           !habits.cave.onWayOut(position())||
+           !stable()||roaming!=null||post!=null||corner!=null||intercept!=null||
+           crossing!=null||pacingPick||action()!=IDLE||openingTicks<12||
+           habits.running()||!habits.unguarded(tickCount))return false;
+        habits.nextPause=tickCount+420;
+        holdDoorUntil=tickCount+52+random.nextInt(55);
+        clearPath();goal=null;closing=false;openingTicks=0;
+        pointEar(lastKnown);act(LISTEN,25);face(lastKnown);return true;
+    }
+
     private boolean readyToHunt(double gap){
         // The stalking clock only grants permission to attack. Require a
         // separate, uninterrupted opportunity witnessed with this quarry.
@@ -2729,7 +3051,20 @@ public final class Hunter extends Monster {
         // away. The patience roll varies the decision between encounters.
         int wait=openingDelay+(distracted?48:away<-.38?74:110);
         if(habits.watchful())wait+=24;
-        return openingTicks>=wait&&(observing>=watchFor||distracted&&openingTicks>=80);
+        if(terrain==PASSAGE)wait-=14;
+        if(terrain==HALL||terrain==DROP)wait+=17;
+        if(openingTicks<Math.min(180,wait)||observing<watchFor&&!(distracted&&openingTicks>=80))return false;
+        // Roll only once, on a real opportunity, never once a tick.
+        if(!habits.checkedOpening){
+            habits.checkedOpening=true;
+            if(natural()&&!prey.isCreative()&&random.nextInt(8)==0){
+                habits.watchUntil=observing+1600+random.nextInt(1001);
+                shadowAgain();nextChoice=nextCover=tickCount;
+            }else if(gap>=11&&!habits.pressing()&&random.nextInt(4)==0){
+                shadowAgain();nextChoice=nextCover=tickCount;return false;
+            }
+        }
+        return habits.watchUntil==0;
     }
     // Once a caver follows a bluff back to the place they last saw us,
     // hold the approach. Repeated close passes around the same obstruction
@@ -2740,6 +3075,7 @@ public final class Hunter extends Monster {
         boolean followed=bluffOrigin!=null&&tickCount<checkBluffUntil&&
             lastKnown.distanceToSqr(bluffOrigin)<7*7;
         if(!followed&&!repeated)return false;
+        if(followed)habits.history.learn(prey,FOLLOWED);
         habits.trail.clearPass();checkBluffUntil=0;bluffOrigin=null;
         if(gap>STARE_RANGE||!springAtPrey())challenge();
         return true;
@@ -2748,6 +3084,9 @@ public final class Hunter extends Monster {
         // Time spent at a shelf, listening, or approaching an old bend
         // counts once. These branches can return before readyToHunt.
         habits.observing=++observing;
+        terrain=visible&&roaming==null&&gap<27&&prey.onGround()
+            ?habits.cave.observe(level,tickCount,prey.blockPosition(),lastKnown)
+            :habits.cave.recent(tickCount);
         if(!visible||!habits.unguarded(tickCount)||roaming!=null)openingTicks=0;
         // Dropping to the floor can reveal the player for the first time.
         // Finish getting under the lip before stopping to watch or roaring.
@@ -2755,11 +3094,19 @@ public final class Hunter extends Monster {
         // A braced peek is a bluff, unlike an open-ground standoff. Give
         // the visible eye a few frames before breaking contact. A nearby
         // footfall also gives the game away while the hand is still moving.
+        if(intercept!=null&&guardReturn(level,gap,eyeContact(gap)))return;
+        if(!provoked&&reveal!=null){
+            if(stepIntoView(gap))return;
+            if(corner!=null){hideAtCorner();return;}
+        }
         if(!provoked&&corner!=null&&peekSide()!=0){
             boolean spotted=tickCount>=exposeAt+13&&eyeContact(gap);
             eyeTicks=spotted?eyeTicks+1:0;
             if(eyeTicks>=11||gap<=10.8&&(visible||heardAt>=level.getGameTime()-6)){
-                hideAtCorner();return;
+                var response=eyeTicks>=7?readCorner(level,gap):Corner.Response.BREAK;
+                // Don't spend a learned bluff into a drawn bow or a group.
+                if(eyeTicks>=11&&response!=Corner.Response.YIELD&&stepIntoView(gap))return;
+                hideAtCorner(response);return;
             }
             if(spotted){faceCover();return;}
         }
@@ -2772,6 +3119,12 @@ public final class Hunter extends Monster {
         if(!entering&&roaming==null&&pressedAtCover(gap))return;
         noticeMining(level);
         if(provoked){challenge();return;}
+        if(habits.watchUntil>0&&!natural())habits.watchUntil=0;
+        if(habits.watchUntil>0&&observing>=habits.watchUntil&&gap>9&&stable()&&
+           roaming==null&&corner==null&&post==null&&natural()){
+            stage(Phase.FLEE);quietExit=true;return;
+        }
+        if(!entering&&holdApproach(gap))return;
         if(!entering&&listenAtWork(gap))return;
         if(post!=null){
             if(settledAt!=0&&duckAt==0&&tickCount-settledAt>=36&&!eyeContact(gap)&&readyToHunt(gap)){
@@ -2780,7 +3133,6 @@ public final class Hunter extends Monster {
             if(watchPost(gap))return;
             openingTicks=0;
         }
-        if(intercept!=null&&guardReturn(level,gap,eyeContact(gap)))return;
         // A new glimpse can end an approach midway through a climb.
         // Finish this supported section before deciding where to watch.
         if(side().getAxis().isHorizontal()&&goal!=null&&(edge!=null||!path.isEmpty())&&
@@ -2796,7 +3148,7 @@ public final class Hunter extends Monster {
         // A miner behind a recently sealed passage can be heard settling
         // back into work. Only commit if the actual plug is in reach of a
         // clear ray. Keep the last sound, never query the hidden player.
-        if(!visible&&hasSeen&&observing>=watchFor&&tickCount>=studyUntil&&tickCount>=hiddenUntil&&corner==null&&tickCount%10==0&&
+        if(habits.watchUntil==0&&!visible&&hasSeen&&observing>=watchFor&&tickCount>=studyUntil&&tickCount>=hiddenUntil&&corner==null&&tickCount%10==0&&
            !habits.wary(tickCount)&&habits.working(level.getGameTime(),lastKnown)){
             listen(level);
             if(obstacle!=null){challenge();return;}
@@ -2847,11 +3199,14 @@ public final class Hunter extends Monster {
         // If we are already screened by a return wall, try the edge before
         // taking even one step into view. The clue is approximate until the
         // exposed eye has an actual sightline.
-        if(!visible&&!hasSeen&&corner==null&&!closing&&gap>=10.8&&gap<=21&&
+        if(!visible&&!hasSeen&&corner==null&&gap>=10.8&&gap<=21&&
             tickCount>=nextCover&&tickCount>=nextChoice&&action()==IDLE&&stable()){
-            Vec3 bearing=lastKnown.subtract(position());
-            Direction front=Direction.getNearest(bearing.x,0,bearing.z);
-            if(sturdy(blockPosition().relative(front,2).above(),front.getOpposite()))seekCover();
+            if(closing)passingCorner();
+            else{
+                Vec3 bearing=lastKnown.subtract(position());
+                Direction front=Direction.getNearest(bearing.x,0,bearing.z);
+                if(sturdy(blockPosition().relative(front,2).above(),front.getOpposite()))seekCover();
+            }
         }
         if(watchCorner(gap))return;
         if(post!=null&&watchPost(gap))return;
@@ -2892,7 +3247,10 @@ public final class Hunter extends Monster {
         // A wary caver gets a wider berth. Keep initiative while the
         // player looks away instead of mirroring their movement.
         boolean cautious=habits.wary(tickCount);
-        boolean lagging=visible&&(gap>(cautious?20:19)||closing&&gap>(cautious?17:15.5))&&!caught;
+        boolean tight=terrain==PASSAGE&&!cautious;
+        boolean wide=terrain==HALL||terrain==DROP;
+        boolean lagging=visible&&(gap>(tight?15:wide?21:cautious?20:19)||
+            closing&&gap>(tight?12.25:wide?18:cautious?17:15.5))&&!caught;
         if((lagging||!visible&&gap>trailRadius()&&(closing||!hasSeen||lost>16))&&unreachable<3){
             if(action()==SNIFF||action()==LISTEN)act(IDLE,0);
             closing=true;cling=false;goal=shadowPoint(level,gap);
@@ -2903,7 +3261,7 @@ public final class Hunter extends Monster {
             closing=false;forgetAim();clearPath();goal=null;
             nextCover=nextChoice=tickCount+12;
         }
-        if(visible&&openingTicks>20&&watchFor-observing<=80&&gap>=11.6&&gap<=20&&stable()){
+        if(habits.watchUntil==0&&visible&&openingTicks>20&&watchFor-observing<=80&&gap>=11.6&&gap<=20&&stable()){
             faceCover();return;
         }
         boolean creeping=tickCount<creepUntil;
@@ -2952,6 +3310,12 @@ public final class Hunter extends Monster {
         // at the head or torso is enough to stop an approach.
         if(!inView(.88,.88)){
             if(++lookAway<3)return;
+            if(habits.watchUntil>0){
+                // This stare was a warning. Do not turn a cautious glance
+                // away into an attack after choosing to let the caver go.
+                stage(Phase.STALK);shadowAgain();nextStare=tickCount+160;
+                return;
+            }
             // One decision per broken stare. Looking away for longer
             // never multiplies the chance of a full charge every tick.
             if(rushOnBreak||gap<=2.85||lookAway>=100||unreachable>=3){
@@ -2980,6 +3344,7 @@ public final class Hunter extends Monster {
         if(phaseAge==17)murmur(INHALE,33);
         if(phaseAge==53&&stareFor>=80)murmur(GROWL,40);
         if(phaseAge<stareFor)return;
+        habits.finishedStare(tickCount,position(),lastKnown);
         if(bluff&&beginRetreat(gap))return;
         stage(Phase.STALK);
         nextStare=tickCount+135;habits.orbit=orbit=-orbit;hesitate=tickCount+8;
@@ -3001,7 +3366,8 @@ public final class Hunter extends Monster {
             Vec3 at=surface.feet(q);
             double away=at.distanceTo(lastKnown);
             if(away<gap+2.35||away>27)continue;
-            boolean hidden=!Encounter.clear(level(),at.add(0,1.52,0),prey.getEyePosition(),this);
+            if(!surface.clearPose(q,4))continue;
+            boolean hidden=Surface.cover(this,at.add(0,1.52,0),prey.getEyePosition());
             double score=(hidden?10:0)-level().getBrightness(LightLayer.BLOCK,q)*.8-Math.abs(away-9)*.45+random.nextDouble();
             if(score>best){best=score;cover=q;}
         }
@@ -3026,15 +3392,63 @@ public final class Hunter extends Monster {
         double distance=stride.length();
         return distance>.012&&groundedStep(distance>pace?stride.scale(pace/distance):stride);
     }
-    private void hideAtCorner(){
+    private int breathAfter;
+    private boolean pillar,seenWithdrawing;
+    // A stare from a safe distance is different from a player rushing the
+    // opening. Wounds and visible support make a charge less attractive.
+    // A player who has followed him before can also be lured out again.
+    private Corner.Response readCorner(ServerLevel level,double gap){
+        if(!visible||provoked||gap<7.65||peekSide()==0||corner==null)return Corner.Response.BREAK;
+        boolean closingIn=drift.dot(position().subtract(lastKnown))>.057*gap;
+        boolean covered=prey.isBlocking()||prey.isUsingItem()&&
+            prey.getUseItem().getItem() instanceof net.minecraft.world.item.ProjectileWeaponItem||
+            net.minecraft.world.item.CrossbowItem.isCharged(prey.getMainHandItem())||
+            net.minecraft.world.item.CrossbowItem.isCharged(prey.getOffhandItem());
+        boolean hurt=getHealth()<getMaxHealth()*.48f;
+        if(!covered&&!hurt)for(ServerPlayer other:level.players()){
+            if(other!=prey&&other.distanceToSqr(prey)<8*8&&valid(other)&&see(other)){
+                covered=true;break;
+            }
+        }
+        return Corner.assess(gap,closingIn,covered,hurt,habits.history.strength(FOLLOWED)>0);
+    }
+    private void hideAtCorner(){hideAtCorner(Corner.Response.BREAK);}
+    private void hideAtCorner(Corner.Response response){
         Corner screen=corner;
+        boolean careful=response!=Corner.Response.BREAK;
+        seenWithdrawing=eyeTicks>=11||careful;
+        var flank=screen.feet().relative(screen.forward(),2).relative(screen.openSide().getOpposite());
+        pillar=!sturdy(flank.above(),screen.forward())||!sturdy(flank.above(2),screen.forward());
         retreatFromCombat=false;
         stage(Phase.RETREAT);
         blindCorner=screen;
         retreatStart=position();
+        Vec3 back=Vec3.atLowerCornerOf(screen.forward().getOpposite().getNormal());
+        Vec3 inside=Vec3.atLowerCornerOf(screen.openSide().getOpposite().getNormal());
+        double shift=pillar?-screen.pillarOffset(lastKnown,1.04):.81;
+        Vec3 step=back.scale(1.04).add(inside.scale(shift));
+        // Prefer a single sound footing. An obstructed recess can still
+        // take the shorter, individually checked steps in stepBehind.
+        if(!pillar&&Encounter.clear(level(),getEyePosition().add(inside.scale(.12)),lastKnown.add(0,1.45,0),this))
+            step=back.scale(1.04);
+        retreatFooting=null;
+        boolean supported=groundedStep(step);
+        if(!supported&&step.dot(inside)!=0){step=back.scale(1.04);supported=groundedStep(step);}
+        if(supported){
+            retreatFooting=retreatStart.add(step);
+            intent=Vec3.ZERO;plantStep(screen,step,true);
+        }
         hideGap=lastKnown.distanceTo(Vec3.atBottomCenterOf(screen.mouth()));
-        withdrawUntil=tickCount+6;
-        listenUntil=tickCount+166+random.nextInt(65);
+        // Let the claw clear the stone before moving the weight off the
+        // leading foot. A short, committed break keeps the original pace.
+        if(careful){
+            retreatDelay=Corner.BACK_STEP_DELAY;
+            conceding=response==Corner.Response.YIELD;
+            entityData.set(UNHOOK,(int)level().getGameTime());
+        }
+        withdrawUntil=tickCount+6+retreatDelay;
+        listenUntil=tickCount+166+retreatDelay+random.nextInt(65);
+        breathAfter=!conceding&&random.nextInt(3)==0?16+random.nextInt(15):0;
         heardAt=scentAt=level().getGameTime();
         nextStare=listenUntil+40;
         nextCover=listenUntil;
@@ -3043,25 +3457,68 @@ public final class Hunter extends Monster {
     // Back away while facing the gap. Test the swept body and the footing
     // before every step. An alcove may have room only to slip sideways.
     private void stepBehind(Corner screen){
+        if(retreatFooting!=null){
+            // Braking is important on a single column. Let the supporting
+            // leg catch the weight before preparing to spring back.
+            Vec3 at=retreatStart.lerp(retreatFooting,smooth((phaseAge-retreatDelay-5)/8.));
+            if(at.distanceToSqr(position())<.00016||stepTo(at,.255))return;
+            retreatFooting=null;
+            entityData.set(CORNER_STEP,0);
+        }
         Vec3 back=Vec3.atLowerCornerOf(screen.forward().getOpposite().getNormal());
         Vec3 inside=Vec3.atLowerCornerOf(screen.openSide().getOpposite().getNormal());
         Vec3 moved=position().subtract(retreatStart);
-        double pace=phaseAge<9?.196:.135;
+        double pace=phaseAge-retreatDelay<9?.196:.135;
         Vec3 a=back.scale(Math.clamp(1.04-moved.dot(back),0,pace));
-        Vec3 b=inside.scale(Math.clamp(.81-moved.dot(inside),0,pace*.78));
-        if(b.lengthSqr()>.0001&&!Encounter.clear(level(),getEyePosition().add(b),lastKnown.add(0,1.45,0),this)){
+        double shift=pillar?-screen.pillarOffset(lastKnown,moved.add(a).dot(back)):.81;
+        Vec3 b=inside.scale(Math.clamp(shift-moved.dot(inside),pillar?-pace*.78:0,pace*.78));
+        if(b.lengthSqr()>.0001&&(pillar||!Encounter.clear(level(),getEyePosition().add(b),lastKnown.add(0,1.45,0),this))){
             if(groundedStep(a.add(b))||groundedStep(b))return;
         }
         if(a.lengthSqr()>.0001)groundedStep(a);
+    }
+    // A second, slower step only makes sense if both shoulders will stay
+    // hidden. Test the shape of the sight line from the last observation,
+    // never the current position of a player behind rock. Once per retreat.
+    private void deeperCover(Corner screen){
+        retreatFooting=null;
+        if(!stable()||!upright())return;
+        Vec3 back=Vec3.atLowerCornerOf(screen.forward().getOpposite().getNormal());
+        Vec3 out=Vec3.atLowerCornerOf(screen.openSide().getNormal());
+        Vec3 origin=Vec3.atBottomCenterOf(screen.feet());
+        Vec3 offset=position().subtract(origin);
+        double depth=offset.dot(back)+.92;
+        double side=pillar?Math.clamp(screen.pillarOffset(lastKnown,depth)-offset.dot(out),-.34,.34):-.48;
+        Vec3 step=back.scale(.92).add(out.scale(side));
+        Vec3 eyes=lastKnown.add(0,1.55,0);
+        for(int i=1;i<=2;i++){
+            Vec3 at=position().add(step.scale(i*.5));
+            if(Encounter.clear(level(),eyes,at.add(0,2.54,0),this)||
+               Encounter.clear(level(),eyes,at.add(0,1.81,0).add(out.scale(.41)),this)||
+               Encounter.clear(level(),eyes,at.add(0,1.81,0).add(out.scale(-.41)),this))return;
+        }
+        if(!groundedStep(step))return;
+        intent=Vec3.ZERO;
+        retreatStart=position();retreatFooting=retreatStart.add(step);
+        plantStep(screen,step,true);
     }
     private void cornerRetreat(ServerLevel level,double gap,double alert){
         Corner screen=blindCorner;
         Vec3 mouth=Vec3.atBottomCenterOf(screen.mouth());
         if(provoked){challenge();return;}
-        if(tickCount<withdrawUntil)return;
-        if(phaseAge<14){
-            face(mouth);stepBehind(screen);return;
+        if(retreatDelay!=0&&burstAt==0&&visible&&gap<=6){
+            if(!springAtPrey())challenge();
+            return;
         }
+        if(tickCount<withdrawUntil)return;
+        int elapsedBack=phaseAge-retreatDelay;
+        if(burstAt==0&&elapsedBack<14){
+            if(retreatDelay!=0&&pillar&&cornerDrive()==0)entityData.set(CORNER_DRIVE,screen.side()*PILLAR);
+            face(pillar?lastKnown:mouth);stepBehind(screen);return;
+        }
+        if(conceding&&elapsedBack<30)retreatFooting=null;
+        boolean backing=conceding&&elapsedBack>=30&&elapsedBack<=42;
+        if(cornerStep()!=0&&!backing)entityData.set(CORNER_STEP,0);
         if(!visible&&tickCount%2==0){
             var sound=recent(Encounter.of(level).trails.get(prey.getUUID()),heardAt);
             if(sound!=null)remember(sound);
@@ -3069,15 +3526,35 @@ public final class Hunter extends Monster {
         if(burstAt==0){
             // Sink back onto the inside leg as soon as cover is regained.
             // Waiting until the first sidestep flashes the head into view.
-            if(cornerDrive()==0)entityData.set(CORNER_DRIVE,screen.side());
+            if(cornerDrive()==0)entityData.set(CORNER_DRIVE,screen.side()*(pillar?PILLAR:1));
+            if(seenWithdrawing&&!visible){
+                if(elapsedBack<24)habits.history.learn(prey,HID);
+                seenWithdrawing=false;
+            }
             boolean fresh=visible||heardAt>=level.getGameTime()-5;
-            face(fresh?lastKnown:mouth);
+            face(fresh||pillar?lastKnown:mouth);
             double distance=mouth.distanceTo(lastKnown);
             // Wait for a fresh approach to this particular opening. A
             // stationary spectator, a sound from another room or the
             // original sighting alone must never trigger a blind attack.
             boolean closer=distance<hideGap-1.15||distance<1.5;
-            if(closer&&distance<=5.65&&fresh){
+            // Do not walk back into a shot when the eye line closes.
+            // Wait for evidence that the player has changed position.
+            if(backing){
+                if(elapsedBack==30)deeperCover(screen);
+                else if(retreatFooting!=null){
+                    Vec3 at=retreatStart.lerp(retreatFooting,smooth((elapsedBack-30)/12.));
+                    if(at.distanceToSqr(position())>.00016&&!stepTo(at,.15)){
+                        retreatFooting=null;entityData.set(CORNER_STEP,0);
+                    }
+                }
+            }
+            if(conceding&&elapsedBack>42&&fresh&&Math.abs(distance-hideGap)>3.25){
+                returnFromCover();nextChoice=tickCount;nextCover=tickCount+35;
+                return;
+            }
+            if(closer&&distance<=5.65&&fresh&&!conceding){
+                habits.history.learn(prey,FOLLOWED);
                 burstAt=tickCount;goal=screen.mouth();nextPlan=0;
                 if(action()==LISTEN)act(IDLE,0);
             }else if(tickCount>=listenUntil||visible&&distance>hideGap+4||
@@ -3085,7 +3562,14 @@ public final class Hunter extends Monster {
                 stage(Phase.STALK);nextChoice=nextCover=tickCount+35;
                 shadowAgain();return;
             }else{
-                if(phaseAge==16)act(LISTEN,25);
+                if(elapsedBack==16)act(LISTEN,25);
+                // A breath is a real risk for the hidden hunter. Emit at
+                // the actual position and let the client's acoustics carry it.
+                if(breathAfter>0&&elapsedBack>=42&&!visible&&gap<16&&level.getGameTime()-heardAt>=breathAfter&&
+                   tickCount>=noiseAt&&tickCount>=voiceBusy&&lastWhisper!=INHALE&&action()==IDLE){
+                    breathAfter=0;
+                    murmur(INHALE,33);
+                }
                 return;
             }
         }
@@ -3183,6 +3667,7 @@ public final class Hunter extends Monster {
         }else{
             stage(Phase.STALK);
             shadowAgain();
+            habits.flankAfterBluff=tickCount+144;
             closing=true;nextForage=tickCount+80;
             nextStare=tickCount+80;
         }
@@ -3231,9 +3716,11 @@ public final class Hunter extends Monster {
         boolean creeping=!fleeing&&tickCount<creepUntil;
         // Alternate between hiding the silhouette and showing it down a dark sight line.
         boolean cautious=!fleeing&&habits.wary(tickCount);
-        boolean glimpse=!fleeing&&(lost>46||!hasSeen||!cautious&&(creeping||random.nextInt(4)==0));
+        boolean openHall=!fleeing&&terrain==HALL;
+        boolean glimpse=!fleeing&&(lost>46||!hasSeen||!cautious&&(creeping||random.nextInt(openHall?3:4)==0));
         double radius=anchor.distanceTo(position());
-        double distance=fleeing?19:creeping?Mth.clamp(radius-4,13,16):glimpse?15:16+random.nextInt(3);
+        double distance=fleeing?(quietExit?Math.max(19,radius+6):19):creeping?Mth.clamp(radius-4,13,16):openHall?19:
+            terrain==PASSAGE?13.5:glimpse?15:16+random.nextInt(3);
         nextChoice=creeping?creepUntil:tickCount+(fleeing?26:51+random.nextInt(44));
         if(!creeping&&!fleeing&&random.nextInt(4)==0)orbit=-orbit;
         habits.orbit=orbit;
@@ -3248,6 +3735,7 @@ public final class Hunter extends Monster {
             if(q==null||level().canSeeSky(q))continue;
             Vec3 to=s.feet(q).add(0,.5,0);
             double walk=position().distanceToSqr(to);
+            if(fleeing&&quietExit&&(walk>16*16||to.distanceToSqr(anchor)<(radius+2)*(radius+2)))continue;
             if(!fleeing&&(walk>13*13||walk<1||!s.open(q.above())))continue;
             double score=-level().getBrightness(LightLayer.BLOCK,q)*1.36-position().distanceTo(to)*.31+random.nextDouble()*3;
             if(!fleeing&&lastPerch!=null&&tickCount<nextGlimpse+140&&
@@ -3582,9 +4070,9 @@ public final class Hunter extends Monster {
         Vec3 now=position(),anchor=edge.feet(),aim=anchor;
         double remaining=2.1+speed*4.25-length;
         if(remaining<=0)return false;
-        boolean watch=phase()==Phase.STALK&&!closing&&exit==null&&roaming==null;
+        boolean watch=phase()==Phase.STALK&&lastKnown!=null&&!closing&&exit==null&&roaming==null;
         if(clearance==null)clearance=new Surface.Sweep();
-        clearance.begin(getY(),SIZE[body()].height());
+        clearance.begin(getY(),GameAccess.height(SIZE[body()]));
         int ahead=0;
         for(var step:path){
             if(!levelRun(step)||++ahead>5)break;
@@ -3732,7 +4220,7 @@ public final class Hunter extends Monster {
                 graph.avoid(failedFrom,failedCell);
             Direction grip=edge==null?side():edge.face();
             Surface.Route route=graph.find(start,grip,end,cling,budget);
-            if(phase()==Phase.STALK&&flank!=null&&flank.equals(end)&&grip==Direction.DOWN)
+            if(phase()==Phase.STALK&&lastKnown!=null&&flank!=null&&flank.equals(end)&&grip==Direction.DOWN)
                 route=graph.inShade(route,start,lastKnown,orbit,11.75);
             searches++;visited+=route.expanded();path=route.steps();connected=route.reached();
             unreachable=connected||!path.isEmpty()?0:unreachable+1;planned=goal;
@@ -3762,7 +4250,7 @@ public final class Hunter extends Monster {
         // The stalking radius protects a live sight line. It cannot
         // invalidate the first step through a blind junction simply
         // because that step passes close to an old footprint.
-        if(phase()==Phase.STALK&&!closing&&side()==Direction.DOWN&&!edge.transfer()&&grade()==0&&exit==null&&roaming==null&&corner==null&&post==null&&intercept==null&&edge.feet().distanceToSqr(lastKnown)<11.55*11.55&&
+        if(phase()==Phase.STALK&&lastKnown!=null&&!closing&&side()==Direction.DOWN&&!edge.transfer()&&grade()==0&&exit==null&&roaming==null&&corner==null&&post==null&&intercept==null&&edge.feet().distanceToSqr(lastKnown)<11.55*11.55&&
            edge.feet().distanceToSqr(lastKnown)<position().distanceToSqr(lastKnown)){
             clearPath();goal=shelter=null;nextChoice=tickCount+18;
             if(corner!=null)tuckAway();
@@ -3937,7 +4425,7 @@ public final class Hunter extends Monster {
     }
     private boolean space(AABB box){
         AABB b=box.deflate(.001);
-        return level().noBlockCollision(this,b)&&!Wading.blocked(level(),b);
+        return GameAccess.clear(level(),this,b)&&!Wading.blocked(level(),b);
     }
     // In a low passage a gap in the ceiling can be shorter than the
     // time to stand. Look only a few steps along this verified floor path.
@@ -4001,26 +4489,26 @@ public final class Hunter extends Monster {
     private Vec3 clearPlacement(AABB box,Vec3 d,int steps){
         if(steps>3||clientStride!=tickCount-1||d.horizontalDistanceSqr()<.01||
                 clientDX*d.x+clientDZ*d.z<=0||!Double.isFinite(d.x+d.z)||
-                level().noBlockCollision(this,box))return null;
+                GameAccess.clear(level(),this,box))return null;
         Vec3 ahead=new Vec3(lerpX-getX(),0,lerpZ-getZ());
         double len=ahead.length();
         if(len<.1||len>2.25||Math.abs(lerpY-getY())>.0005||
                 ahead.dot(d)<.95*len*d.length())return null;
         // At most one missing server tick between tracking packets.
         // No extension if the confirmed position itself is already free.
-        if(!level().noBlockCollision(this,box.move(ahead))){
+        if(!GameAccess.clear(level(),this,box.move(ahead))){
             ahead=ahead.scale(1+Math.min(.61,len/steps)/len);
-            if(!level().noBlockCollision(this,box.move(ahead)))return null;
+            if(!GameAccess.clear(level(),this,box.move(ahead)))return null;
         }
         double lo=0,hi=1;
         for(int i=0;i<5;i++){
             double t=(lo+hi)*.5;
-            if(level().noBlockCollision(this,box.move(ahead.scale(t))))hi=t;
+            if(GameAccess.clear(level(),this,box.move(ahead.scale(t))))hi=t;
             else lo=t;
         }
         Vec3 exit=ahead.scale(hi);
         AABB landing=box.move(exit);
-        return !Wading.blocked(level(),landing)&&!level().noBlockCollision(this,landing.move(0,-.035,0))?exit:null;
+        return !Wading.blocked(level(),landing)&&!GameAccess.clear(level(),this,landing.move(0,-.035,0))?exit:null;
     }
     @Override protected void lerpPositionAndRotationStep(int steps,double x,double y,double z,double yaw,double pitch){
         double x0=getX(),z0=getZ();
@@ -4065,9 +4553,9 @@ public final class Hunter extends Monster {
             // free axes, leaving the next authoritative sample untouched.
             Vec3 d=new Vec3((x-x0)/steps,(y-getY())/steps,(z-z0)/steps);
             AABB box=getBoundingBox().deflate(.0002);
-            if(!level().noBlockCollision(this,box.move(d))){
+            if(!GameAccess.clear(level(),this,box.move(d))){
                 double up=y-getY();
-                if(up>0&&up-d.y<=.18&&level().noBlockCollision(this,box.move(d.x,up,d.z)))
+                if(up>0&&up-d.y<=.18&&GameAccess.clear(level(),this,box.move(d.x,up,d.z)))
                     d=new Vec3(d.x,up,d.z);
                 else {
                     Vec3 exit=levelStride?clearPlacement(box,d,steps):null;
@@ -4116,15 +4604,15 @@ public final class Hunter extends Monster {
         // crossing. Switching to upright on selection of the floor node
         // made the model stand on air before it reached the bank.
         if(surface==Direction.DOWN&&edge!=null&&side().getAxis().isHorizontal()&&edge.grade()==0&&
-            level().noBlockCollision(this,getBoundingBox().move(0,-.04,0))&&
+            GameAccess.clear(level(),this,getBoundingBox().move(0,-.04,0))&&
             sturdy(blockPosition().relative(side()),side().getOpposite()))surface=side();
         if(!isAlive()||isNoAi())intent=Vec3.ZERO;
         if(edge==null&&surface!=Direction.DOWN){
             var contact=blockPosition().relative(surface);
             if(!level().getBlockState(contact).isFaceSturdy(level(),contact,surface.getOpposite())||
-                !level().noBlockCollision(this,getBoundingBox().deflate(.04,0,.04).move(0,-.035,0)))surface=Direction.DOWN;
+                !GameAccess.clear(level(),this,getBoundingBox().deflate(.04,0,.04).move(0,-.035,0)))surface=Direction.DOWN;
         }
-        if(jump==null&&surface==Direction.DOWN&&edge==null&&level().noBlockCollision(this,getBoundingBox().move(0,-.06,0))){
+        if(jump==null&&surface==Direction.DOWN&&edge==null&&GameAccess.clear(level(),this,getBoundingBox().move(0,-.06,0))){
             falling=Math.max(-.72,falling-.08);intent=new Vec3(0,falling,0);
         }else falling=0;
         if(edge==null||jump!=null||block!=null||tickCount>lowerUntil+18)cancelEntry();
@@ -4187,7 +4675,7 @@ public final class Hunter extends Monster {
             (body()==LOW||body()==BENT)&&roof(blockPosition())!=0)mark=pullMark();
         if(mark!=pullMark())entityData.set(PULL_MARK,mark);
         resetFallDistance();setDeltaMovement(Vec3.ZERO);intent=Vec3.ZERO;
-        setOnGround(surface==Direction.DOWN&&!level().noBlockCollision(this,getBoundingBox().move(0,-.04,0)));
+        setOnGround(surface==Direction.DOWN&&!GameAccess.clear(level(),this,getBoundingBox().move(0,-.04,0)));
     }
     private void stopMining(){
         if(block!=null){entityData.set(CONTACT,new org.joml.Vector3f());level().destroyBlockProgress(getId(),block,-1);block=null;barricade=null;strikes=0;}
@@ -4195,8 +4683,8 @@ public final class Hunter extends Monster {
     public void remove(RemovalReason reason){if(biteTarget!=null)abortBite();stopMining();held=null;super.remove(reason);}
     private boolean breakable(ServerLevel l,BlockPos pos,BlockState state){
         if(prey!=null&&prey.isCreative())return false;
-        if(!Vorax.BREAK.get()||!l.getGameRules().getBoolean(GameRules.RULE_MOBGRIEFING)||!EventHooks.canEntityGrief(l,this))return false;
-        if(state.isAir()||state.hasBlockEntity()||!state.getFluidState().isEmpty()||state.getDestroySpeed(l,pos)<0||
+        if(!Vorax.BREAK.get()||!l.getGameRules().getBoolean(GameRules.RULE_MOBGRIEFING)||!GameAccess.canGrief(l,this))return false;
+        if(state.isAir()||state.is(Blocks.POINTED_DRIPSTONE)||state.hasBlockEntity()||!state.getFluidState().isEmpty()||state.getDestroySpeed(l,pos)<0||
             state.is(BlockTags.DRAGON_IMMUNE)||state.is(BlockTags.WITHER_IMMUNE)||!state.canEntityDestroy(l,pos,this))return false;
         var record=Encounter.of(l).plugs.get(pos);
         boolean door=state.getBlock() instanceof DoorBlock&&!state.getValue(DoorBlock.OPEN);
@@ -4239,15 +4727,19 @@ public final class Hunter extends Monster {
                 far=clue;
             }
         }
-        var route=map.find(blockPosition(),side(),far,false,Math.min(56,Vorax.BUDGET.get()));
+        // Spend the last wind-up's normal search on the walls and overhead
+        // supports. This replaces a repeat query, never delays the fourth blow.
+        boolean overhead=strikes==BLOWS-1&&pos.equals(block)&&nextHit-tickCount==DRAW;
+        var route=map.find(blockPosition(),side(),far,overhead,Math.min(overhead?92:56,Vorax.BUDGET.get()));
         searches++;visited+=route.expanded();
-        if(!route.reached()||route.steps().isEmpty()||route.steps().size()>12||route.cost()>16)return false;
+        if(!route.reached()||route.steps().isEmpty()||route.steps().size()>(overhead?15:12)||
+           route.cost()>(overhead?24:16))return false;
         stopMining();
         if(action()==POUND)act(IDLE,0);
         clearPath();
         obstacle=ambush=exit=null;cling=false;unreachable=0;
         path=route.steps();goal=planned=bypass=far;connected=true;
-        nextPlan=tickCount+5;
+        nextPlan=tickCount+(overhead?66:5);
         return true;
     }
     private boolean mine(ServerLevel l){
@@ -4287,7 +4779,7 @@ public final class Hunter extends Monster {
             act(POUND,20);
         }
         if(tickCount>=nextHit){
-            if(!EventHooks.onEntityDestroyBlock(this,pos,state)){stopMining();return false;}
+            if(!GameAccess.mayBreak(this,pos,state)){stopMining();return false;}
             nextHit=tickCount+BEAT;strikes++;
             var v=hit.getLocation();
             // Carry the impulse through the face. The last heard clue
@@ -4298,7 +4790,7 @@ public final class Hunter extends Monster {
             l.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK,state),v.x,v.y,v.z,5+strikes,.19,.18,.19,.10);
             if(!isSilent()){
                 boolean last=strikes==BLOWS;
-                var boom=last?SoundEvents.MACE_SMASH_GROUND_HEAVY:SoundEvents.MACE_SMASH_GROUND;
+                var boom=GameAccess.impact(last);
                 l.playSound(null,v.x,v.y,v.z,boom,SoundSource.HOSTILE,last?2.95f:2.24f,.87f-.046f*strikes);
                 if(!last)l.playSound(null,v.x,v.y,v.z,state.getSoundType(l,pos,this).getBreakSound(),
                     SoundSource.HOSTILE,.68f+.14f*strikes,.72f);
@@ -4339,8 +4831,8 @@ public final class Hunter extends Monster {
     private void abortBite(){
         lastGrip=null;
         if(clamped&&biteTarget!=null&&biteTarget.isAlive()){
-            var effect=biteTarget.getEffect(Vorax.STUN);
-            if(effect!=null&&!effect.isAmbient()&&effect.getDuration()<=CHOMP-CLASP+2)biteTarget.removeEffect(Vorax.STUN);
+            var effect=biteTarget.getEffect(Vorax.stun());
+            if(effect!=null&&!effect.isAmbient()&&effect.getDuration()<=CHOMP-CLASP+2)biteTarget.removeEffect(Vorax.stun());
         }
         biteTarget=null;clamped=false;act(IDLE,0);closeTicks=0;attackAt=tickCount+26;
         lookAtPrey(false);
@@ -4390,10 +4882,11 @@ public final class Hunter extends Monster {
         if(!isSilent())level().playSound(null,p.getX(),p.getEyeY(),p.getZ(),Vorax.BITE.get(),SoundSource.HOSTILE,2.65f,.74f);
         // A completed execution has one death, without a normal swipe, a
         // secondary impact roll, or a held status carrying into respawn.
-        p.removeEffect(Vorax.STUN);
+        p.removeEffect(Vorax.stun());
         p.setHealth(0);
         Impact.consumeHead(p);
         p.die(damageSources().mobAttack(this));
+        notifyHeadBite(p);
         setTarget(null);
     }
     static boolean wounded(float health,float maximum){
@@ -4537,7 +5030,7 @@ public final class Hunter extends Monster {
         boolean shield=move==RAKE&&p.isBlocking()&&p.isDamageSourceBlocked(source);
         float power=(float)getAttributeValue(Attributes.ATTACK_DAMAGE);
         boolean landed=p.hurt(source,power*(move==RAKE?1.5f:move==MAUL?1.28f:1));
-        if(shield&&p.isBlocking())p.disableShield();
+        if(shield&&p.isBlocking())GameAccess.disableShield(p);
         if(!landed&&!shield)return;
         if(!isSilent())level().playSound(null,aim.x,aim.y,aim.z,
             move==MAUL?Vorax.BITE.get():Vorax.CRACK.get(),
@@ -4596,8 +5089,8 @@ public final class Hunter extends Monster {
     }
     private void letGo(){
         // Only clear the short hold effect installed by this grab.
-        var stun=held.getEffect(Vorax.STUN);
-        if(stun!=null&&!stun.isAmbient()&&stun.getDuration()<=LIFT+1)held.removeEffect(Vorax.STUN);
+        var stun=held.getEffect(Vorax.stun());
+        if(stun!=null&&!stun.isAmbient()&&stun.getDuration()<=LIFT+1)held.removeEffect(Vorax.stun());
         lookAtPrey(false);held=null;choice=null;act(IDLE,0);attackAt=tickCount+18;
     }
     static double windBack(double t){

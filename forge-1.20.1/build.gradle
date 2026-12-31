@@ -1,0 +1,93 @@
+plugins {
+    id 'java'
+    id 'net.minecraftforge.gradle' version '6.0.54'
+}
+
+group = 'io.github.lexlavelock'
+version = '1.4'
+base { archivesName = 'vorax-forge-1.20.1' }
+java { toolchain.languageVersion = JavaLanguageVersion.of(17) }
+
+sourceSets {
+    gameTest {
+        compileClasspath += main.output + main.compileClasspath
+        runtimeClasspath += main.output + main.runtimeClasspath
+    }
+}
+
+minecraft {
+    mappings channel: 'official', version: '1.20.1'
+    runs {
+        configureEach {
+            workingDirectory project.file("run/${name}")
+            mods { vorax { source sourceSets.main } }
+        }
+        client {}
+        server { args '--nogui' }
+        gameTestServer {
+            property 'forge.enabledGameTestNamespaces', 'vorax_server_check'
+            jvmArgs '-XX:ActiveProcessorCount=4', '-Xmx3G'
+            mods { vorax_server_check { source sourceSets.gameTest } }
+        }
+    }
+}
+
+dependencies {
+    minecraft 'net.minecraftforge:forge:1.20.1-47.4.8'
+}
+
+// Keep all hunting, movement, model and sound code in one source tree.
+// Platform-specific classes in this project's src take precedence.
+def shared = tasks.register('sharedSources', Sync) {
+    def platform = file('src/main/java')
+    inputs.dir(platform).optional()
+    from('../src/main/java') {
+        exclude { it.file.isFile() && new File(platform, it.path).isFile() }
+        filteringCharset = 'UTF-8'
+        filter { String line ->
+            line.replace('net.neoforged.neoforge.', 'net.minecraftforge.')
+                .replace('net.neoforged.', 'net.minecraftforge.')
+                .replace('ModConfigSpec', 'ForgeConfigSpec')
+                .replace('Math.clamp(', 'net.minecraft.util.Mth.clamp(')
+        }
+    }
+    into layout.buildDirectory.dir('generated/sources/shared')
+}
+sourceSets.main.java.srcDir(shared)
+
+def scenarios = tasks.register('sharedGameTests', Sync) {
+    from('../verification/server/src/main/java') {
+        include '**/ThrowChecks.java'
+        filteringCharset = 'UTF-8'
+        filter { String line ->
+            line.replace('net.neoforged.neoforge.', 'net.minecraftforge.')
+                .replace('net.neoforged.', 'net.minecraftforge.')
+        }
+    }
+    into layout.buildDirectory.dir('generated/sources/scenarios')
+}
+sourceSets.gameTest.java.srcDir(scenarios)
+tasks.named('processGameTestResources') {
+    from('../verification/server/src/main/resources/data/vorax_server_check/structure') {
+        into 'data/vorax_server_check/structures'
+    }
+}
+tasks.named('processResources') {
+    from('../src/main/resources') {
+        include 'SOUND-CREDITS.txt', 'assets/vorax/**'
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+tasks.withType(AbstractArchiveTask).configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
+
+tasks.named('jar', Jar) { finalizedBy 'reobfJar' }
+
+ext.voraxRoot = file('..')
+ext.legacyForge = true
+apply from: '../gradle/verification.gradle'

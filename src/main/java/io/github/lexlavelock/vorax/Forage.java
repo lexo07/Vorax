@@ -87,7 +87,7 @@ final class Forage {
     private boolean clear(ServerLevel l,Vec3 to){
         var volume=meal.getBoundingBox().expandTowards(to.subtract(meal.position()));
         return l.hasChunkAt(meal.blockPosition())&&l.getWorldBorder().isWithinBounds(volume)
-            &&l.noBlockCollision(meal,volume)&&!l.containsAnyLiquid(volume);
+            &&GameAccess.clear(l,meal,volume)&&!l.containsAnyLiquid(volume);
     }
     // No passengers, gravity or AI flags to restore if the hunt interrupts the lift.
     boolean lift(ServerLevel l,int age){

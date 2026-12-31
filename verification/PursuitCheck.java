@@ -36,10 +36,122 @@ public final class PursuitCheck {
         System.out.println("Checked 65,536 first warnings, repeat waits and arrival windows.");
     }
 
+    private static void encounters(){
+        var hidden=EncounterHistory.Lesson.HID;
+        var stop=EncounterHistory.Lesson.STOPPED;
+        var escape=EncounterHistory.Lesson.ESCAPED;
+        var tag=new net.minecraft.nbt.CompoundTag();
+        for(int n=0;n<10;n++)EncounterHistory.update(tag,hidden,500,false);
+        require(EncounterHistory.strength(tag,hidden,500)==3,"Repeated sightings overflowed");
+        require(EncounterHistory.strength(tag,stop,500)==0,"Habits crossed over");
+        EncounterHistory.update(tag,escape,500,false);
+        EncounterHistory.update(tag,stop,500,false);
+        EncounterHistory.update(tag,stop,500+2800,false);
+        require(EncounterHistory.strength(tag.copy(),stop,3300)==2,"Save lost a lesson");
+        require(EncounterHistory.strength(new net.minecraft.nbt.CompoundTag(),hidden,500)==0,"Shared history between cavers");
+        require(EncounterHistory.strength(tag,hidden,499)==0,"Applied future memory");
+        require(EncounterHistory.strength(tag,escape,500+96000)==0,"Another lesson refreshed an old escape");
+        require(EncounterHistory.strength(tag,hidden,500+192000)==1,"Lessons did not fade separately");
+        require(EncounterHistory.strength(tag,hidden,500+288000)==0,"Old encounters stayed permanent");
+        EncounterHistory.update(tag,hidden,3500,true);
+        require(EncounterHistory.strength(tag,hidden,3500)==0&&EncounterHistory.strength(tag,stop,3500)==2,
+            "Surprise was repeated or affected a different lesson");
+        require(CaveReading.classify(1,1,0,0)==CaveReading.Shape.POCKET,"Missed a dead end");
+        require(CaveReading.classify(2,2,0,0)==CaveReading.Shape.PASSAGE,"Missed a tunnel");
+        require(CaveReading.classify(3,3,1,0)==CaveReading.Shape.FORK,"Missed a junction");
+        require(CaveReading.classify(4,4,4,0)==CaveReading.Shape.HALL,"Missed an open gallery");
+        require(CaveReading.classify(1,1,0,1)==CaveReading.Shape.DROP,"Called a ledge a trap");
+        require(CaveReading.classify(0,0,0,0)==CaveReading.Shape.UNKNOWN,"Invented an exit");
+        CaveReading cave=new CaveReading();
+        cave.confirm(10,Vec3.ZERO,CaveReading.Shape.FORK);
+        cave.confirm(23,LOOK,CaveReading.Shape.PASSAGE);
+        require(cave.entrance(27,EYES)==null,"Waited at the entrance immediately");
+        require(Vec3.ZERO.equals(cave.entrance(80,EYES)),"Missed the observed threshold");
+        require(cave.recent(80)==CaveReading.Shape.UNKNOWN,"Stale passage still changed pacing");
+        require(cave.entrance(600,EYES)==null,"Chose a stale intercept");
+        cave.confirm(65,EYES,CaveReading.Shape.HALL);
+        require(cave.entrance(87,EYES)==null,"Kept the old exit in another chamber");
+        cave.confirm(142,LOOK,CaveReading.Shape.POCKET);
+        require(cave.entrance(189,LOOK)==null,"Guessed an entrance across a blind gap");
+        for(var front:net.minecraft.core.Direction.Plane.HORIZONTAL){
+            for(int side:new int[]{-1,1}){
+                var corner=new Corner(BlockPos.ZERO,front,side);
+                Vec3 foot=Vec3.atBottomCenterOf(corner.feet());
+                Vec3 wall=foot.relative(front,2);
+                for(double skew:new double[]{-2,0,1}){
+                    Vec3 seen=wall.relative(front,12).relative(corner.openSide(),skew);
+                    Vec3 back=foot.relative(front,-1).relative(corner.openSide(),corner.pillarOffset(seen,1));
+                    require(back.lerp(seen,3./15).distanceToSqr(wall)<1.e-8,
+                        "Retreat exposed the far side of a pillar");
+                }
+            }
+        }
+    }
+
+    private static void cornerStride(){
+        for(var normal:Surface.SIDES)for(int side:new int[]{-1,1})for(boolean back:new boolean[]{false,true}){
+            Corner edge=new Corner(BlockPos.ZERO,normal,side);
+            Vec3 lane=Vec3.ZERO.relative(normal,7);
+            require(edge.facesLane(Vec3.ZERO,lane.relative(edge.openSide(),1)),"Rejected the lane along the corner");
+            require(!edge.facesLane(Vec3.ZERO,lane.relative(edge.openSide(),3)),"Torso exposed on the return path");
+            require(!edge.facesLane(Vec3.ZERO,lane.relative(edge.openSide(),-2)),"Peeking through the back wall");
+            Vec3 from=new Vec3(-36.379,13,75.01);
+            Vec3 travel=Vec3.ZERO.relative(normal,back?-1.04:.23).relative(edge.openSide(),back?-.81:1.13);
+            int mark=CornerStep.encode(edge,travel,back);
+            CornerStep step=new CornerStep();
+            int lead=back?-side:side,plants=0;
+            require(step.update(mark,from,true,false)==0&&step.lead==lead,"Wrong foot leads at the corner");
+            Vec3 old=step.foot(-lead,0),next=step.foot(lead,1);
+            for(int i=0;i<=70;i++){
+                Vec3 pos=from.add(travel.scale(Math.min(1,i/60.)));
+                float p=step.fraction(pos),first=step.swing(lead,p),last=step.swing(-lead,p);
+                require(first==1||last==0,"Both feet in the air");
+                require(p>=.49||step.foot(-lead,last).equals(old),"Sliding inside foot");
+                require(p<=.39||step.foot(lead,first).equals(next),"Sliding outside foot");
+                int plant=step.update(mark,pos,true,false);
+                if(plant!=0)require(plant==(plants++==0?lead:-lead),"Wrong footfall order");
+            }
+            require(plants==2&&step.lift(lead,.5f)>.18,"Missed corner plant or flat swing");
+            for(int i=0;i<20;i++)require(step.update(0,from.add(travel),true,true)==0,"Step echoed at rest");
+            require(step.active()!=back,"Corner pose did not settle");
+            step.update(0,from,false,false);
+            require(!step.active(),"Corner contact survived a jump");
+        }
+        System.out.println("Checked both feet through a reveal and withdrawal on all four wall faces.");
+    }
+
+    private static void closeEncounters(){
+        require(Corner.assess(6,true,true,true,true)==Corner.Response.BREAK,"Held a release while rushed");
+        require(Corner.assess(13,false,false,false,false)==Corner.Response.WAIT,"Ignored a cautious stare");
+        require(Corner.assess(12,true,false,false,false)==Corner.Response.BREAK,"Invited a rush");
+        require(Corner.assess(9,false,false,false,true)==Corner.Response.WAIT,"Forgot a previous investigation");
+        require(Corner.assess(13,false,true,false,true)==Corner.Response.YIELD,"Offered a bluff to a covered angle");
+        require(Corner.assess(10,true,false,true,false)==Corner.Response.YIELD,"Challenged a player when injured");
+        Vec3 forward=new Vec3(0,0,1);
+        require(CeilingDust.inFront(new Vec3(0,4,-1),forward),"Missed an overhead hold");
+        require(CeilingDust.inFront(new Vec3(-1,6,7),forward),"Missed a visible ceiling");
+        for(Vec3 at:new Vec3[]{new Vec3(1,5,-5),new Vec3(5,3,0),new Vec3(1,1,3),new Vec3(0,8,11)})
+            require(!CeilingDust.inFront(at,forward),"Threw dust from outside the player's path");
+        int count=0;
+        for(int tick=0;tick<=LastMeal.END;tick++)if(LastMeal.contact(tick))count++;
+        require(count==3&&LastMeal.contact(24)&&LastMeal.contact(54)&&LastMeal.contact(88),"Bite timing drift");
+    }
+
     public static void main(String[] args) {
+        closeEncounters();
+        require(CornerStep.remaining(LOOK,LOOK.add(.01,.045,0))<.00016,"A small vertical offset cancelled a completed step");
+        require(CornerStep.remaining(LOOK,LOOK.add(0,.045,.02))>.00025,"Declared a lateral step complete too early");
+        cornerStride();
+        encounters();
         warningIntervals();
         PursuitMemory cautious = new PursuitMemory();
         PursuitMemory runner = new PursuitMemory();
+        cautious.finishedStare(20,Vec3.ZERO,EYES);
+        require(cautious.sameStare(170,LOOK,EYES.add(0,0,1)),"Repeated a stationary standoff");
+        require(!runner.sameStare(170,LOOK,EYES),"Standoff leaked across players");
+        require(!cautious.sameStare(170,LOOK.add(0,0,5),EYES),"Ignored a change of cover");
+        require(!cautious.sameStare(170,LOOK,EYES.add(0,4,0)),"Ignored a change of floor");
+        require(!cautious.sameStare(510,LOOK,EYES),"Replayed a stale confrontation");
         for (int t = 0; t < 36; t++) cautious.observe(t, EYES, LOOK, Vec3.ZERO);
         require(cautious.watching() && !cautious.watchful(), "Continuous gaze counted twice");
         for (int t = 36; t < 46; t++) cautious.observe(t, EYES, LOOK.reverse(), Vec3.ZERO);
@@ -298,6 +410,9 @@ public final class PursuitCheck {
         cover.clearPass();
         require(!cover.repeatedPass(294,first),"Reused a pass after a target change");
         HuntingTrail branch=new HuntingTrail();
+        require(HuntingTrail.extendWait(100,280,104)==280,"First hit shortened an ambush");
+        require(HuntingTrail.extendWait(100,280,240)==340,"Ignored a late mining sound");
+        require(HuntingTrail.extendWait(100,390,381)==420,"Mining kept an ambush alive forever");
         for(int n=0;n<180;n++){
             Vec3 here=new Vec3((45-Math.abs(n%90-45))*.31,0,0);
             branch.contact(n,here);

@@ -32,11 +32,7 @@ public class ThrowChecks {
     }
     static ServerPlayer join(GameTestHelper t, String name, GameType mode,int x,int z){
         var l=t.getLevel();
-        var cookie=net.minecraft.server.network.CommonListenerCookie.createInitial(new GameProfile(UUID.randomUUID(),name),false);
-        var p=new ServerPlayer(l.getServer(),l,cookie.gameProfile(),cookie.clientInformation());
-        var connection=new net.minecraft.network.Connection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND);
-        new io.netty.channel.embedded.EmbeddedChannel(connection);
-        l.getServer().getPlayerList().placeNewPlayer(connection,p,cookie);
+        var p=TestConnection.join(l,new GameProfile(UUID.randomUUID(),name));
         p.setGameMode(mode);
         Vec3 at=Vec3.atBottomCenterOf(t.absolutePos(new BlockPos(x,2,z)));
         p.teleportTo(at.x,at.y,at.z);

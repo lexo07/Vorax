@@ -3,7 +3,7 @@ plugins {
     id 'net.neoforged.moddev' version '2.0.49-beta'
 }
 group = 'io.github.lexlavelock'
-version = '1.3'
+version = '1.4'
 base { archivesName = 'vorax-neoforge-1.21.1' }
 java { toolchain.languageVersion = JavaLanguageVersion.of(21) }
 neoForge {
@@ -22,84 +22,9 @@ tasks.withType(AbstractArchiveTask).configureEach {
     reproducibleFileOrder = true
 }
 
-// The live client checks are a separate mod for disposable worlds.
-sourceSets.test {
-    java.srcDir 'verification'
-    java.exclude 'client/**', 'server/**'
-    compileClasspath += sourceSets.main.compileClasspath
-    runtimeClasspath += sourceSets.main.runtimeClasspath
-}
-
-def artifact = tasks.named('jar', Jar).flatMap { it.archiveFile }
-def verifySkin = tasks.register('checkAtlas', JavaExec) {
-    group = 'verification'
-    description = 'Check the skin, eyes, mouth and claw alignment inside the built JAR.'
-    dependsOn tasks.named('jar'), tasks.named('testClasses')
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'AtlasCheck'
-    inputs.file(artifact)
-    doFirst { args artifact.get().asFile.absolutePath }
-}
-def verifyGait = tasks.register('checkPulls', JavaExec) {
-    group = 'verification'
-    description = 'Check each tunnel pull against the supporting hand.'
-    dependsOn tasks.named('testClasses')
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'io.github.lexlavelock.vorax.PullCheck'
-}
-def verifyAudio = tasks.register('checkSounds') {
-    group = 'verification'
-    description = 'Check that every registered sound has clips and an English subtitle.'
-    dependsOn tasks.named('jar')
-    inputs.file(artifact)
-    doLast {
-        new java.util.zip.ZipFile(artifact.get().asFile).withCloseable { zip ->
-            def base = 'assets/vorax/'
-            def readJson = { name ->
-                zip.getInputStream(zip.getEntry(base + name)).withCloseable {
-                    new groovy.json.JsonSlurper().parse(it, 'UTF-8')
-                }
-            }
-            def bank = readJson('sounds.json')
-            def en = readJson('lang/en_us.json')
-            def clips = [] as Set
-            bank.each { id, event ->
-                if (!event.sounds || !en[event.subtitle]) throw new GradleException("Missing audio or subtitle for $id")
-                event.sounds.each { sound ->
-                    def path = base + 'sounds/' + sound.split(':').last() + '.ogg'
-                    if (!zip.getEntry(path)?.size) throw new GradleException("Unresolved sound $sound")
-                    clips.add(path)
-                }
-            }
-            if (bank.size() != 24 || clips.size() != 37 || bank.hurt.sounds != ['vorax:hurt0'] ||
-                bank.findAll { k, v -> k != 'hurt' }.any { k, v -> 'vorax:hurt0' in v.sounds }) throw new GradleException('Incomplete Vorax sound bank')
-            logger.lifecycle("Checked ${bank.size()} events and ${clips.size()} sound files.")
-        }
-    }
-}
-
-def verifyPursuit = tasks.register('checkPursuit', JavaExec) {
-    group = 'verification'
-    description = 'Check pursuit cues, attention, reversals and per-player memory.'
-    dependsOn tasks.named('testClasses')
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'io.github.lexlavelock.vorax.PursuitCheck'
-}
-def verifyVoice = tasks.register('checkVoice', JavaExec) {
-    group = 'verification'
-    description = 'Check recording durations and overlapping hunting cues.'
-    dependsOn tasks.named('testClasses')
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'io.github.lexlavelock.vorax.VoiceCheck'
-}
-def verifyMantle = tasks.register('checkMantle', JavaExec) {
-    group = 'verification'
-    description = 'Check wall strokes, weight-bearing hand contacts and ledge clearance.'
-    dependsOn tasks.named('testClasses')
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'io.github.lexlavelock.vorax.MantleCheck'
-}
-tasks.named('check') { dependsOn verifySkin, verifyGait, verifyAudio, verifyPursuit, verifyVoice, verifyMantle }
+ext.voraxRoot = projectDir
+ext.legacyForge = false
+apply from: 'gradle/verification.gradle'
 
 // Produce the exact Markdown to paste into GitHub and CurseForge.
 def releaseNotes = tasks.register('releaseNotes', Exec) {

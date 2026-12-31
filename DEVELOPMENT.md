@@ -1,17 +1,19 @@
 # Working on Vorax
 
-Vorax targets Minecraft Java Edition 1.21.1 and NeoForge 21.1. The development build uses NeoForge 21.1.268 and JDK 21.
+The two builds share the encounter logic, navigation, animations, model and sound bank. The NeoForge build uses Minecraft 1.21.1, NeoForge 21.1.268 and JDK 21. The Forge build uses Minecraft 1.20.1, Forge 47.4.8 and JDK 17.
 
 ## Build a JAR
 
 From the repository root, use the included Gradle wrapper. The first build needs an internet connection to download Gradle and the development dependencies.
 
-| Platform | Command |
-| --- | --- |
-| Windows PowerShell | `.\gradlew.bat build` |
-| Linux or macOS | `./gradlew build` |
+| Target | Windows PowerShell | Linux or macOS |
+| --- | --- | --- |
+| NeoForge 1.21.1 | `.\gradlew.bat build` | `./gradlew build` |
+| Forge 1.20.1 | `.\gradlew.bat -p forge-1.20.1 build` | `./gradlew -p forge-1.20.1 build` |
 
-Copy the JAR from `build/libs/` into `mods/` on both sides. Remove the previous version first. For a local development client, run the wrapper with `runClient`.
+Set `JAVA_HOME` to the JDK for your target. The distributable JARs go to `build/libs/` and `forge-1.20.1/build/libs/` respectively. For a development client, replace `build` with `runClient`.
+
+Edit shared code in `src/main/java`. The Forge build copies it into its build directory, maps equivalent API names and takes loader-specific files from `forge-1.20.1/src/main/java` in preference to their NeoForge counterparts. Use the output of the full Forge build so the production mappings are applied.
 
 The mod ID is `vorax`. Use `vorax:vorax` for the predator, `vorax:remains` for a carcass and `vorax:stunned` for the status effect. Resource packs can override textures and sounds under `assets/vorax/`.
 
@@ -23,10 +25,11 @@ If you used a build with a different mod ID, back up your world and replace the 
 - Set **Particles** to **Minimal** to skip the extra block fragments and mouth drips.
 - Lower **Hostile Creatures** to reduce the volume of the calls and footsteps. Subtitles are available for the warning sounds and attacks.
 - Set `grabLookPercent` to `0` in the server configuration to keep first-person camera control during every pickup.
+- The feeding view uses Ragdollified's first-person death camera. Turning that camera off also disables the turn toward Vorax. Respawn, spectate and exit remain available after a head bite.
 
 ## Server configuration
 
-Open a single-player world, then choose **Mods → Vorax → Config** in the pause menu. NeoForge enables server settings while the world is loaded. On a dedicated server, edit the server's copy. These values apply to the whole server.
+On NeoForge, open a single-player world and choose **Mods → Vorax → Config** in the pause menu. On Forge, edit `serverconfig/vorax-server.toml` inside the world folder. On a dedicated server, edit the server's copy. These values apply to the whole server.
 
 | Key | Default | Allowed | Effect |
 | --- | ---: | --- | --- |
@@ -38,10 +41,11 @@ Open a single-player world, then choose **Mods → Vorax → Config** in the pau
 | `shorePatienceSeconds` | 18 | 4–120 | Maximum time spent waiting at the water's edge. |
 | `lostTrailSeconds` | 60 | 4–90 | Search time after the last sight, sound or scent. Vorax can take up to five more seconds to finish a route. After withdrawing, it must stay out of sight for 12 seconds before disappearing. New evidence can restart pursuit. |
 | `searchBudget` | 256 | 64–768 | Limit on the number of nodes expanded per primary route search. Straight passages also use bounded clearance probes. Higher values can cost more server time. |
-| `breakBarricades` | true | true / false | Allow strikes to break recent obstructions and closed doors. Vorax rolls a 25% chance of a vocal reaction once per barricade. Strikes respect `mobGriefing` and NeoForge protection hooks. |
+| `breakBarricades` | true | true / false | Allow strikes to break recent obstructions and closed doors. Vorax rolls a 25% chance of a vocal reaction once per barricade. Strikes respect `mobGriefing` and the loader’s block protection events. |
 | `grabPercent` | 27 | 0–100 | Chance of an ordinary grab when a standing attack can become one. The execution has its own conditions. |
 | `grabLookPercent` | 60 | 0–100 | Chance of turning the view during a regular grab. Zero also disables the execution camera turn. |
 | `feedOnZombies` | true | true / false | Allow hunting an ordinary adult zombie in darkness while roaming or stalking. |
+| `feedOnRagdolls` | true | true / false | Allow Vorax to feed on a player it killed. Requires Ragdollified. |
 | `impactRagdoll` | true | true / false | Allow Ragdollified to handle the tumble after a throw. |
 
 ### Natural encounters
@@ -52,7 +56,9 @@ The first warning takes 300 to 600 eligible seconds. Returning within 30 seconds
 
 ## Navigation
 
-A hunter keeps observations for up to four players during an encounter. A last sighting, audible contact or footprint can move the search. Predicted intercepts and possible exits do not replace that evidence. Turn memory applies only to the same approach on the same floor and expires after 30 seconds. These observations are local to the hunter and do not create a player profile on disk.
+A hunter keeps observations for up to four players during an encounter. A last sighting, audible contact or footprint can move the search. Predicted intercepts and possible exits do not replace that evidence. Turn memory applies only to the same approach on the same floor and expires after 30 seconds.
+
+Across encounters the server remembers five outcomes per player. Vorax may have withdrawn from a shared stare at a corner, matched a stop, drawn the player into following a retreat, lost a chase, or caught a player returning to a passage. Each outcome has a count capped at three and a world time in the player's persistent `vorax:encounters` data. Each count fades by one every four Minecraft days. Stepping out instead of hiding or continuing past a stop spends that memory. These records contain no coordinates or movement history.
 
 The planner checks an open floor first. At a difficult bend it can work back from the destination while keeping the original search available for a climb. Both directions share the expansion limit. Each movement checks current clearance, and an obstructed approach is temporarily avoided.
 
@@ -60,7 +66,19 @@ During an encounter, each nearby player has a short history of up to 48 block ch
 
 The hunter watches for sprints, shoulder checks and repeated head turns. Once a player appears to relax, leaving their back exposed or settling into a mining rhythm can prompt a charge. During an open standoff, three ticks outside the player's gaze give Vorax a chance to advance. Each break in eye contact has a one-in-four chance to become a full hunt. Otherwise a glance back stops Vorax, even if it crossed the six-block boundary itself. Losing line of sight behind stone gives Vorax a trail to investigate and never counts as a player turning away.
 
+A single column leaves two edges exposed. Vorax projects its last sighting through the middle of the column to place its feet and keeps the crouch centred. A withdrawal counts toward a later surprise only after it loses sight. If both parties finish an open standoff and lock eyes again in the same place within 24 seconds, Vorax tries to withdraw or commits to the hunt. A watcher that had already passed up the attack can walk away.
+
 ### Reading the cave
+
+While stalking a visible player, Vorax checks up to two steps in each horizontal direction and looks for open space below a ledge. It samples at most once every 12 ticks, less often at the same spot. A change from open ground into a narrow passage can mark a way back. The hunter still needs an actual route with cover before leaving to guard it. The last windup at a barricade can use its existing route check to look for a climb over the obstruction.
+
+A natural encounter can end with Vorax walking away after it had a chance to attack. Getting within reach or hitting it can still start a fight. Chips and dust come from a loaded ceiling grip with a clear fall overhead or in front of the player. Reduced particles lower the count and Minimal disables them. With Simple Blood installed, a successful feeding briefly increases the rate of drips from the jaw.
+
+At a corner, compare a distant stare to a sprint at the opening. During a cautious withdrawal the head retreats first and the braced hand rolls free. A visible shield, drawn bow, loaded crossbow, nearby ally or injury can make Vorax concede the angle. Check the second step on a narrow pillar and against a wall with an obstructed floor. The step needs support and cover at both shoulders. A rush or hit can interrupt the withdrawal.
+
+To check feeding, enable Ragdollified's death camera and stay on the death screen. The body must settle within reach before the first bite. Respawning, losing the body or taking a hit interrupts feeding. With Amputation enabled for dead players, the second bite can remove an arm. If the head is still within reach and decapitation is allowed, the last bite can remove it. Check that the view goes black, only the victim loses sound and respawning restores the previous master volume. Repeat without Amputation and verify that death from an ordinary attack leaves the view and audio intact. Repeat without Amputation and check that the body stays intact.
+
+An execution or a successful head bite during feeding cuts the victim's picture and sound. Check that a nearby observer can still see and hear the encounter. Respawn or leave the world and verify the previous volume returns. The master volume setting should remain unchanged throughout.
 
 If there is no usable wall corner, Vorax can look over a rock shelf, through a low opening or down from an overhang. The planner checks the exposed eye, the stone screening the body and the actual approach. Taking the cover away or moving far enough around it invalidates the pose.
 
@@ -135,7 +153,12 @@ The optional [client checks](verification/client/Check.java) create a test world
 
 ### Dedicated throw checks
 
-After building Vorax, run `./gradlew -p verification/server runGameTestServer` from the repository root with a single Vorax JAR in `build/libs/`. The [test project](verification/server/src/main/java/check/ThrowChecks.java) copies that JAR into a disposable NeoForge server. Its four simulated connections check solo pursuit, a watcher, a runner, a hidden player, a departing witness, a blocked lift, a blocked release, a changed throw direction, a group and the duration of the eight-second reprieve. Look for ten `VORAX_SERVER PASS` lines and a successful GameTest result.
+Run these commands from the repository root with the JDK for that loader.
+
+- **NeoForge** — Build first, then run `./gradlew -p verification/server runGameTestServer`. The test project copies the single release JAR in `build/libs/` into a disposable server.
+- **Forge** — Run `./gradlew -p forge-1.20.1 runGameTestServer`. ForgeGradle starts the development server with the same scenarios and a separate test mod.
+
+[ThrowChecks](verification/server/src/main/java/check/ThrowChecks.java) uses four simulated connections. The ten cases cover solo pursuit, a watcher, a runner, a hidden player, a departing witness, a blocked lift, a blocked release, a changed throw direction, a group and the eight-second reprieve. Look for ten `VORAX_SERVER PASS` lines and a successful GameTest result.
 
 The test checks launch velocity on the server. Use the client checks for the player's actual flight, impact and camera release.
 

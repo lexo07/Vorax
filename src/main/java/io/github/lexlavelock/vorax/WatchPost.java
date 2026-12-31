@@ -2,15 +2,13 @@ package io.github.lexlavelock.vorax;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.LightLayer;
-import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 /** An actual sightline over a lip, through an opening or under a rock shelf.
  * Holds no chunk, level or entity references between decisions. */
 record WatchPost(BlockPos feet, Vec3 base, Vec3 toward, double eye, boolean hanging) {
-    static final int LOOK=1, DUCK=2, HANG=3;
+    static final int LOOK=1, DUCK=2, HANG=3, GUARD=4, READY=5;
     static final double DIP=.46;
     Vec3 eyes(Vec3 feetNow,double drop){
         return feetNow.add(toward.scale(hanging?.87:.63)).add(0,eye-drop,0);
@@ -24,9 +22,7 @@ record WatchPost(BlockPos feet, Vec3 base, Vec3 toward, double eye, boolean hang
     }
     private static boolean screened(Hunter h,Vec3 from,Vec3 to,double range){
         Vec3 d=to.subtract(from);
-        var hit=h.level().clip(new ClipContext(from,from.add(d.normalize().scale(range)),
-            ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,h));
-        return hit.getType()==HitResult.Type.BLOCK;
+        return Surface.cover(h,from,from.add(d.normalize().scale(range)));
     }
     private boolean suitable(Hunter h,Vec3 target){
         Vec3 socket=eyes(base,0);
@@ -77,7 +73,7 @@ record WatchPost(BlockPos feet, Vec3 base, Vec3 toward, double eye, boolean hang
             if(value<=score)continue;
             if(++tested>12)return best;
             var trial=new WatchPost(floor,base,bearing,height,false);
-            if(!trial.suitable(h,focus))continue;
+            if(!trial.suitable(h,focus)||!s.clearPose(floor,rooms))continue;
             best=trial;score=value;
         }
         return best;
@@ -105,7 +101,7 @@ record WatchPost(BlockPos feet, Vec3 base, Vec3 toward, double eye, boolean hang
                     h.level().canSeeSky(q)||h.level().getBrightness(LightLayer.BLOCK,q)>Vorax.DARK.get())continue;
                 if(++checks>4)return null;
                 var trial=new WatchPost(q,base,target.subtract(base).multiply(1,0,1).normalize(),.47,true);
-                if(trial.suitable(h,target))return trial;
+                if(trial.suitable(h,target)&&s.clearPose(q.below(2),3))return trial;
             }
         }
         return null;

@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <strong>Minecraft Java 1.21.1 &nbsp;·&nbsp; NeoForge &nbsp;·&nbsp; Singleplayer and multiplayer</strong><br>
+  <strong>NeoForge 1.21.1 &nbsp;·&nbsp; Forge 1.20.1 &nbsp;·&nbsp; Singleplayer and multiplayer</strong><br>
   <a href="https://github.com/lexo07/Vorax/releases/latest"><strong>Download Vorax</strong></a> &nbsp;·&nbsp;
   <a href="DEVELOPMENT.md">Settings and setup</a> &nbsp;·&nbsp;
   <a href="#playing-with-other-mods">Optional mods</a>
@@ -39,23 +39,28 @@ Despite standing nearly four blocks tall, Vorax can crouch through a two-block t
 
 ## Getting started
 
-Install Vorax on the server and on each player’s client. It requires NeoForge 21.1.200 or newer for Minecraft 1.21.1. You can play with just Vorax.
+Choose the file for your Minecraft version. Install it on the server and each player’s client. Neither version needs any other mods.
+
+| Minecraft Java | Mod loader |
+| --- | --- |
+| 1.21.1 | NeoForge 21.1.200 or later in the 21.1 series |
+| 1.20.1 | Forge 47.4.8 or later in the 47 series |
 
 To try it in Creative, look for the **Vorax Spawn Egg** under Spawn Eggs. Use it in a cave with room to move. For the full encounter, switch to Survival and run `/vorax omen` with cheats enabled.
 
 ## Playing with other mods
 
-### Recommended optional mods
+These integrations are optional on both versions.
 
-- **Sound Physics Perfected** - adds cave echoes and muffles sounds behind walls.
-- **Presence Footsteps** - matches each footfall and handhold to the block Vorax touches, even on walls and ceilings.
+- **Sound Physics Perfected** adds cave echoes and muffles sounds behind walls.
+- **Ragdollified** lets players tumble after a throw. Stay on the death screen and you may see Vorax return to feed.
+- **Ragdollified Amputation** lets Vorax tear off an arm or bite off your head, subject to your amputation settings.
+- **Ragdollified Player Revive** keeps downed players out of ordinary hunts.
 
-### Compatibility
+### Additional NeoForge integrations
 
-- **Hackers & Slashers** - when stealth is enabled, Vorax uses the mod’s sight meter to tell how well it can see you.
-- **Simple Blood** - adds drops of blood to the lower jaw.
-- **Ragdollified** - lets players tumble when they land after a throw.
-- **Ragdollified Amputation** - allows an execution to remove a player’s head when the player, death and headshot options are enabled.
-- **Ragdollified Player Revive** - keeps downed players out of ordinary hunts.
+- **Presence Footsteps** matches each footfall and handhold to the block Vorax touches, even on walls and ceilings.
+- **Hackers & Slashers** lets Vorax use the stealth system to judge how well it can see you.
+- **Simple Blood** adds drops of blood to the lower jaw.
 
 [Changelog](CHANGELOG.md) · [Settings and build guide](DEVELOPMENT.md) · [Sound credits](src/main/resources/SOUND-CREDITS.txt) · [License](LICENSE)

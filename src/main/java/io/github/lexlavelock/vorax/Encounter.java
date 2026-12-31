@@ -18,7 +18,6 @@ import net.neoforged.neoforge.event.entity.*;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent.LeftClickBlock;
 import net.neoforged.neoforge.event.level.BlockEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
-import net.neoforged.neoforge.event.tick.LevelTickEvent;
 
 /** Server only. One clock per caver, one active encounter per local party. */
 public final class Encounter {
@@ -72,7 +71,7 @@ public final class Encounter {
         var state=LEVELS.get(l);
         if(state==null||state.active.isEmpty())return;
         var pos=e.getPos();
-        if(!p.canInteractWithBlock(pos,1)||l.getBlockState(pos).isAir())return;
+        if(!GameAccess.canReach(p,pos)||l.getBlockState(pos).isAir())return;
         // The first blow comes from the exposed face. Do not count it as
         // another completed block in the pickaxe rhythm.
         var face=e.getFace();
@@ -126,7 +125,7 @@ public final class Encounter {
             t.sampled=now;
             // Teleports and stair descents can leave the network ground flag
             // one tick behind the actual contact. Probe just below the soles.
-            boolean grounded=p.onGround()||!l.noBlockCollision(p,p.getBoundingBox().deflate(.02,0,.02).move(0,-.045,0));
+            boolean grounded=p.onGround()||!GameAccess.clear(l,p,p.getBoundingBox().deflate(.02,0,.02).move(0,-.045,0));
             if(t.prev!=null&&!p.isCrouching()&&!p.isSilent()&&(grounded||p.isInWater())){
                 double step=p.position().subtract(t.prev).horizontalDistanceSqr();
                 if(step>.025&&step<25)
@@ -215,8 +214,8 @@ public final class Encounter {
     boolean crowded(ServerPlayer p){
         return active.size()>=Vorax.MAX.get()||active.stream().anyMatch(h->h.distanceToSqr(p)<88*88);
     }
-    static void tick(LevelTickEvent.Post e){
-        if(!(e.getLevel() instanceof ServerLevel l)||l.getGameTime()%5!=0)return;
+    static void tick(net.minecraft.world.level.Level level){
+        if(!(level instanceof ServerLevel l)||l.getGameTime()%5!=0)return;
         var s=LEVELS.get(l);
         if(s!=null)s.sample(l);
         if(l.getGameTime()%20!=0)return;
@@ -353,20 +352,33 @@ public final class Encounter {
             int light=l.getBrightness(LightLayer.BLOCK,q);
             if(light>Vorax.DARK.get())continue;
             boolean bent=map.open(q.above()),standing=bent&&map.open(q.above(2));
-            Vec3 eye=Vec3.atBottomCenterOf(q).add(0,standing?(map.open(q.above(3))?3.42:2.44):bent?1.48:.49,0);
+            Vec3 base=new Vec3(q.getX()+.5,map.footY(q),q.getZ()+.5);
+            Vec3 eye=base.add(0,standing?(map.open(q.above(3))?3.42:2.44):bent?1.48:.49,0);
             double dot=eye.subtract(p.getEyePosition()).normalize().dot(look);
             boolean view=clear(l,p.getEyePosition(),eye,p);
-            if(dot>.10&&(view||clear(l,p.getEyePosition(),Vec3.atCenterOf(q),p)))continue;
-            // A dark shelf across the chamber lets the player discover
-            // the hunter by looking back. Avoid starting under their feet.
-            double value=-light*2-dot*3-Math.abs(d-15)*.4+r.nextFloat()
-                +(standing?6:0)+(standing&&view?22:0)-Math.abs(q.getY()-origin.getY())*.9;
+            // Prefer a walk in from concealment. A low overhang can hide
+            // the crown while leaving the whole chest in the open. Inspect
+            // the body only for a contender, on the existing spawn pass.
+            double value=-light*2-dot*3-(command?Math.abs(d-15)*.4:Math.abs(d-17)*.55)+r.nextFloat()
+                +(standing?6:0)-Math.abs(q.getY()-origin.getY())*.9;
+            if(!command){
+                if(value+(standing?16:8)<=runner||!map.clearPose(q,standing?4:bent?2:1))continue;
+                boolean exposed=view||clear(l,p.getEyePosition(),base.lerp(eye,.55),p)
+                    ||clear(l,p.getEyePosition(),base.add(0,.25,0),p);
+                if(exposed){
+                    if(dot>-.12)continue;
+                    value-=Math.max(0,18-d)*.9;
+                }else value+=standing?16:8;
+            }else{
+                if(dot>.1&&(view||clear(l,p.getEyePosition(),Vec3.atCenterOf(q),p)))continue;
+                if(standing&&view)value+=22;
+            }
             if(value>score){second=best;runner=score;score=value;best=q;}
             else if(value>runner&&!q.equals(best)){second=q;runner=value;}
         }
         // A winding passage may offer no view from behind the player.
         // Look for an unseen pocket leading onto a visible stretch of cave.
-        if(score<12){
+        if(score<(command?12:5)){
             BlockPos pocket=overlook(map,p,origin,look);
             if(pocket!=null&&!pocket.equals(best)){second=best;best=pocket;}
         }
@@ -397,11 +409,11 @@ public final class Encounter {
                         -light*.44-dot*3;
                     if(value>score){
                         double height=tall?(map.open(q.above(3))?3.42:2.44):map.open(q.above())?1.48:.49;
-                        boolean exposed=dot>=-.1&&(clear(map.level,eye,feet.add(0,.3,0),p)||
+                        boolean exposed=(!command||dot>=-.1)&&(clear(map.level,eye,feet.add(0,.3,0),p)||
                             clear(map.level,eye,feet.add(0,height*.6,0),p)||
                             clear(map.level,eye,feet.add(0,height,0),p));
-                        if(exposed)value-=24;
-                        if(value>score&&(command||!exposed)){best=q;score=value;}
+                        if(exposed)value-=command?24:7;
+                        if(value>score&&(command||!exposed||dot<-.12)){best=q;score=value;}
                     }
                 }
             }

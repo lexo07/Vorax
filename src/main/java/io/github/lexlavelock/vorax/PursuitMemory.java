@@ -6,12 +6,17 @@ import net.minecraft.util.Mth;
 
 /**
  * What this hunter has witnessed from one quarry in this encounter.
- * No player handle, hidden position, path, or persistent world data.
+ * No player handle, hidden position or path. The history is a snapshot
+ * of a few outcomes, separate from the evidence needed for navigation.
  * Movement is a series of confirmed samples, never the entity's reported
  * velocity (which also changes during teleports, knockback and grabs).
  */
 final class PursuitMemory {
     final HuntingTrail trail=new HuntingTrail();
+    final EncounterHistory history=new EncounterHistory();
+    final CaveReading cave=new CaveReading();
+    boolean offeredReveal,offeredStride,checkedOpening;
+    int watchUntil,nextPause,flankAfterBluff;
     private Vec3 seen,heard;
     private Vec3 track=Vec3.ZERO;
     private long noiseTime=-1;
@@ -95,6 +100,18 @@ final class PursuitMemory {
     private int doubledBack,lastReverse=-100;
     boolean feinted;
     int nextCrossing;
+
+    // A finished standoff belongs to a pair of positions. A second
+    // look across another room should still be a new confrontation.
+    private Vec3 starePost,stareTarget;
+    private int staredAt;
+    void finishedStare(int now,Vec3 hunter,Vec3 target){
+        starePost=hunter;stareTarget=target;staredAt=now;
+    }
+    boolean sameStare(int now,Vec3 hunter,Vec3 target){
+        return starePost!=null&&now-staredAt<480&&hunter.distanceToSqr(starePost)<3*3&&
+            target.distanceToSqr(stareTarget)<3*3;
+    }
 
     // Only a corner witnessed on both sides is useful. A previous turn
     // breaks a tie in a blind junction, never becomes a live target.

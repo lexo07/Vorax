@@ -25,6 +25,17 @@ final class Clearance {
     private boolean canStep,floorFrame,mantling;
     private double fx,fz,span=2.56;
     boolean horizontal(){return floorFrame;}
+    boolean reaching;
+    // Room for the elbow beside a standing body. Reuse this draw's
+    // collision boxes, including the return wall just beyond the shoulder.
+    boolean closeWall(int side){
+        double dx=fz*side,dz=-fx*side;
+        double x=feet.x+dx*.74,z=feet.z+dz*.74;
+        double halfX=.29+.2*Math.abs(fx),halfZ=.29+.2*Math.abs(fz);
+        for(AABB b:nearby)
+            if(b.intersects(x-halfX,feet.y+.36,z-halfZ,x+halfX,feet.y+2.66,z+halfZ))return true;
+        return false;
+    }
 
     // Trace a shoulder-width lane through the collision boxes already collected
     // for the rig. A wall cuts the lane short, so its upper blocks and the
@@ -512,7 +523,7 @@ final class Clearance {
             if(VERIFY)verify(new AABB(x0,y0+lift,z0,x1,y1+lift,z1));
             return true;
         }
-        if(floorFrame&&y0>-.35&&y1<=2.4&&beyondCorner(x0,z0,x1,z1)&&slideRigid(m,.29))return true;
+        if(floorFrame&&y0>-.35&&(y1<=2.4||reaching)&&beyondCorner(x0,z0,x1,z1)&&slideRigid(m,.29))return true;
         return fitBox(m);
     }
     private boolean beyondCorner(double a,double c,double d,double f){
@@ -544,7 +555,7 @@ final class Clearance {
         // Reserve its shoulder width while finding the free face, but
         // keep the current height until the ceiling actually clears.
         var size=h.getDimensions(h.getPose());
-        double spare=Math.max(0,h.pendingWidth()-size.width())*.5;
+        double spare=Math.max(0,h.pendingWidth()-GameAccess.width(size))*.5;
         AABB body=size.makeBoundingBox(pos).deflate(.001);
         if(spare>0){
             Vec3 room=escape(h,pos,wall,target,body.inflate(spare,0,spare));
@@ -554,7 +565,7 @@ final class Clearance {
     }
     private Vec3 escape(Hunter h,Vec3 pos,AABB wall,Vec3 target,AABB body){
         Vec3 delta=target.subtract(pos);
-        if(delta.lengthSqr()<=36&&h.level().noBlockCollision(h,body.move(delta)))return target;
+        if(delta.lengthSqr()<=36&&GameAccess.clear(h.level(),h,body.move(delta)))return target;
 
         // The block can even beat the movement packet. In that case prefer
         // the nearest free face in the direction the entity was travelling.
@@ -566,7 +577,7 @@ final class Clearance {
             double dx=side==0?wall.minX-body.maxX-.02:side==1?wall.maxX-body.minX+.02:0;
             double dz=side==2?wall.minZ-body.maxZ-.02:side==3?wall.maxZ-body.minZ+.02:0;
             double value=dx*dx+dz*dz-1.25*(dx*heading.x+dz*heading.z);
-            if(value<score&&h.level().noBlockCollision(h,body.move(dx,0,dz))){
+            if(value<score&&GameAccess.clear(h.level(),h,body.move(dx,0,dz))){
                 best=pos.add(dx,0,dz);
                 score=value;
             }
@@ -578,7 +589,7 @@ final class Clearance {
         return prepare(h,pos,rotation,true);
     }
     private Vec3 prepare(Hunter h,Vec3 pos,Quaternionf rotation,boolean correct){
-        turn=rotation;feet=pos;mantling=h.mantleAge()>=0;
+        turn=rotation;feet=pos;mantling=h.mantleAge()>=0;reaching=false;
         temp.set(0,1,0).rotate(turn);
         floorFrame=h.side()==net.minecraft.core.Direction.DOWN&&temp.y>.9999f;
         temp.set(0,0,1).rotate(turn);

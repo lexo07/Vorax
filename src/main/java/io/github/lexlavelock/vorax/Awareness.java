@@ -6,14 +6,13 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.LightLayer;
-import net.neoforged.fml.ModList;
 
 /** HnS owns the suspicion meter. Read its per-observer value, never write it. */
 final class Awareness {
     private static Method sight;
     private static Supplier<?> enabled;
     static {
-        if(ModList.get().isLoaded("hackersandslashers"))try{
+        if(Vorax.addon("hackersandslashers"))try{
             String prefix="net.dndats.hackersandslashers.";
             enabled=(Supplier<?>)Class.forName(prefix+"config.ServerConfig").getField("ENABLE_STEALTH_SYSTEM").get(null);
             sight=Class.forName(prefix+"utils.helper.EntityHelper").getMethod("getSightLevel",Player.class,Mob.class);

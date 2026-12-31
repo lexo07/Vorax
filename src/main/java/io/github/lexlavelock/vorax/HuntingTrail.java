@@ -83,6 +83,7 @@ final class HuntingTrail {
         Loop result=loop;loop=null;
         return result!=null&&now>=result.observed&&now-result.observed<=24?result:null;
     }
+    boolean mayDivert(int now){return now>=divertAfter;}
     Vec3 wayBack(int now,Vec3 clue){
         if(entrance==null||now<divertAfter||now-entryTime>680||now-entryTime<52||count<4)return null;
         double gap=entrance.distanceToSqr(clue);
@@ -97,4 +98,10 @@ final class HuntingTrail {
         return null;
     }
     void defer(int until){divertAfter=until;}
+
+    // Give the miner time to turn back after the last swing. A sustained
+    // mining sound cannot pin the hunter in the same spot indefinitely.
+    static int extendWait(int arrived,int deadline,int now){
+        return Math.max(deadline,Math.min(arrived+320,now+100));
+    }
 }

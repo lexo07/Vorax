@@ -8,7 +8,6 @@ import net.minecraft.core.particles.SimpleParticleType;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.phys.Vec3;
-import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.client.event.RenderPlayerEvent;
 import org.joml.Matrix4f;
 
@@ -21,7 +20,7 @@ final class ClientEffects {
         static Method config,enabled,amount,dripping,emit;
         static SimpleParticleType type;
         static {
-            if(ModList.get().isLoaded("simpleblood"))try{
+            if(Vorax.addon("simpleblood"))try{
                 var client=Class.forName("com.simpleblood.SimpleBloodClient");
                 config=client.getMethod("getConfig");
                 enabled=config.getReturnType().getMethod("globalEnabled");
@@ -34,19 +33,19 @@ final class ClientEffects {
             }catch(ReflectiveOperationException|LinkageError|RuntimeException ex){warn("Simple Blood",ex);}
         }
     }
-    static void init(){
-        if(ModList.get().isLoaded("ragdollified"))try{
+    static boolean init(){
+        if(Vorax.addon("ragdollified"))try{
             handle=Class.forName("com.raiiiden.ragdollified.api.RagdollifiedApi").getMethod("getHandle",int.class);
             remove=handle.getDeclaringClass().getMethod("remove",int.class);
-            net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(ClientEffects::recover);
-            net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(ClientEffects::meal);
-            net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(ClientEffects::renderPlayer);
+            Remains.clientTick=ClientEffects::meal;
+            return true;
         }catch(ReflectiveOperationException|LinkageError|RuntimeException ex){warn("Ragdollified",ex);}
+        return false;
     }
     // An optional client death ragdoll could otherwise leave a second, intact
     // zombie on top of the evidence. Only the just-consumed entity ID qualifies.
-    private static void meal(net.neoforged.neoforge.event.tick.EntityTickEvent.Post event){
-        if(!(event.getEntity() instanceof Remains r)||!r.level().isClientSide||remove==null||
+    private static void meal(Remains r){
+        if(remove==null||
             r.source()<0||r.age()>20||r.tickCount>12||r.level().getEntity(r.source())!=null)return;
         try{
             if(((Optional<?>)handle.invoke(null,r.source())).isPresent())remove.invoke(null,r.source());
@@ -57,10 +56,9 @@ final class ClientEffects {
     }
     // stopRagdoll ends the server stream. Release the corresponding
     // transient client body too, including when the local camera is first-person.
-    private static void recover(net.neoforged.neoforge.event.tick.PlayerTickEvent.Post event){
-        var p=event.getEntity();
+    static void recover(net.minecraft.world.entity.player.Player p){
         if(!p.level().isClientSide||remove==null)return;
-        var stun=p.getEffect(Vorax.STUN);
+        var stun=p.getEffect(Vorax.stun());
         if(stun==null||!stun.isAmbient()||!p.isAlive()){recoveries.remove(p);return;}
         int left=stun.getDuration();
         if(left>4||recoveries.containsKey(p))return;
@@ -69,10 +67,10 @@ final class ClientEffects {
             if(!Impact.downedClient(p.getUUID()))remove.invoke(null,p.getId());
         }catch(ReflectiveOperationException|LinkageError|RuntimeException ex){remove=null;warn("Ragdollified",ex);}
     }
-    private static void renderPlayer(RenderPlayerEvent.Pre event){
+    static void renderPlayer(RenderPlayerEvent.Pre event){
         var player=event.getEntity();
         if(handle==null||!player.isAlive())return;
-        var stun=player.getEffect(Vorax.STUN);
+        var stun=player.getEffect(Vorax.stun());
         if(stun==null||!stun.isAmbient())return;
         try{
             if(((Optional<?>)handle.invoke(null,player.getId())).isPresent()){
@@ -85,7 +83,8 @@ final class ClientEffects {
     static void lip(Hunter h,Skin.Motion motion,Matrix4f jaw){
         if(h.tickCount<motion.nextDrop||Drops.type==null)return;
         int seed=h.getId()*373+h.tickCount*73;
-        motion.nextDrop=h.tickCount+(h.action()==Hunter.ROARING?6:14)+Math.floorMod(seed,11);
+        boolean fresh=h.tickCount<h.freshBiteUntil;
+        motion.nextDrop=h.tickCount+(fresh?4:h.action()==Hunter.ROARING?6:14)+Math.floorMod(seed,fresh?5:11);
         var game=Minecraft.getInstance();
         if(!h.isAlive()||game.isPaused()||game.level!=h.level()||
            game.gameRenderer.getMainCamera().getPosition().distanceToSqr(motion.pos)>28*28||

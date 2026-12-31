@@ -3,6 +3,7 @@ package io.github.lexlavelock.vorax;
 import it.unimi.dsi.fastutil.longs.*;
 import net.minecraft.core.*;
 import net.minecraft.util.Mth;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -192,6 +193,25 @@ public final class Surface {
         }
         return false;
     }
+    // Resting poses extend past the collision box. This is only for
+    // selecting a post, never a surcharge on each pathfinding node.
+    boolean clearPose(BlockPos feet,int height){
+        var at=new BlockPos.MutableBlockPos();
+        for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++)for(int y=0;y<height;y++){
+            BlockState state=loaded(at.setWithOffset(feet,x,y,z));
+            if(state==null||state.is(Blocks.POINTED_DRIPSTONE))return false;
+        }
+        return true;
+    }
+    // A ray hitting a spike, chain or fence does not conceal a silhouette.
+    static boolean cover(Hunter h,Vec3 from,Vec3 to){
+        Level l=h.level();
+        var hit=l.clip(new ClipContext(from,to,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,h));
+        if(hit.getType()!=HitResult.Type.BLOCK)return false;
+        BlockPos pos=hit.getBlockPos();
+        BlockState state=l.getBlockState(pos);
+        return !state.is(Blocks.POINTED_DRIPSTONE)&&state.isFaceSturdy(l,pos,hit.getDirection());
+    }
     boolean open(BlockPos p){return (cell(p)&(BAD|SOLID))==0;}
     boolean floor(BlockPos p){
         int flags=cell(p);
@@ -211,7 +231,9 @@ public final class Surface {
         for(Direction d:DIR){
             if(d==Direction.DOWN)continue;
             BlockPos n=p.relative(d);
-            if(cell(n)==SOLID&&level.getBlockState(n).isFaceSturdy(level,n,d.getOpposite()))m|=1<<d.ordinal();
+            if(cell(n)!=SOLID)continue;
+            BlockState state=loaded(n);
+            if(state!=null&&!state.is(Blocks.POINTED_DRIPSTONE)&&state.isFaceSturdy(level,n,d.getOpposite()))m|=1<<d.ordinal();
         }
         cells.put(p.asLong(),CHECKED_FLOOR|PROBED|m);
         return m;

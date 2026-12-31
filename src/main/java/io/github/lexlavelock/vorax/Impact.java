@@ -9,12 +9,10 @@ import net.minecraft.world.effect.*;
 import net.minecraft.world.entity.*;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.*;
-import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.event.entity.living.*;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
-import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 
 /** One pending impact per player. The holder never changes gravity, mounting or game mode. */
 final class Impact {
@@ -24,23 +22,23 @@ final class Impact {
     private static final Map<UUID,Doll> dolls=new HashMap<>();
     static void clear(){flying.clear();dolls.clear();}
     static void attack(AttackEntityEvent e){
-        if(e.getEntity().hasEffect(Vorax.STUN))e.setCanceled(true);
+        if(e.getEntity().hasEffect(Vorax.stun()))e.setCanceled(true);
     }
     static void use(PlayerInteractEvent.RightClickItem e){
-        if(e.getEntity().hasEffect(Vorax.STUN))e.setCanceled(true);
+        if(e.getEntity().hasEffect(Vorax.stun()))e.setCanceled(true);
     }
 
     private static final class Bridge {
         static Method start,live,serial,stop,knocked;
         static {
-            if(ModList.get().isLoaded("ragdollified"))try{
+            if(Vorax.addon("ragdollified"))try{
                 Class<?> api=Class.forName("com.raiiiden.ragdollified.api.RagdollifiedServerApi");
                 live=api.getMethod("isLiveRagdoll",int.class);
                 serial=api.getMethod("liveRagdollSerial",int.class);
                 stop=api.getMethod("stopRagdoll",int.class);
                 start=api.getMethod("startPlayerRagdoll",ServerPlayer.class,Vec3.class,float.class,float.class,Vec3.class,int.class);
             }catch(ReflectiveOperationException|LinkageError ignored){}
-            if(ModList.get().isLoaded("ragdollifiedpr"))try{
+            if(Vorax.addon("ragdollifiedpr"))try{
                 knocked=Class.forName("com.raiiiden.ragdollifiedpr.DownedManager").getMethod("handsBlocked",UUID.class);
             }catch(ReflectiveOperationException|LinkageError ignored){}
         }
@@ -53,7 +51,7 @@ final class Impact {
         catch(ReflectiveOperationException|LinkageError e){return false;}
     }
     static boolean busy(ServerPlayer p){
-        if(flying.containsKey(p.getUUID())||p.hasEffect(Vorax.STUN)||p.isPassenger()||p.isSleeping()||p.isFallFlying()||p.isBlocking()||downed(p))return true;
+        if(flying.containsKey(p.getUUID())||p.hasEffect(Vorax.stun())||p.isPassenger()||p.isSleeping()||p.isFallFlying()||p.isBlocking()||downed(p))return true;
         try{return Bridge.live!=null&&(boolean)Bridge.live.invoke(null,p.getId());}
         catch(ReflectiveOperationException|LinkageError e){return true;}
     }
@@ -78,7 +76,11 @@ final class Impact {
         if(e.getEntity() instanceof ServerPlayer p){flying.remove(p.getUUID());endDoll(p);}
     }
     static void death(LivingDeathEvent e){
-        if(e.getEntity() instanceof ServerPlayer p){flying.remove(p.getUUID());dolls.remove(p.getUUID());}
+        if(e.getEntity() instanceof ServerPlayer p){
+            flying.remove(p.getUUID());dolls.remove(p.getUUID());
+            if(!e.isCanceled()&&e.getSource().getEntity() instanceof Hunter h&&
+                Vorax.addon("ragdollified")&&Vorax.SCAVENGE.get())h.killedPlayer(p);
+        }
     }
     static void fall(LivingFallEvent e){
         if(e.getEntity() instanceof ServerPlayer p && flying.containsKey(p.getUUID()))e.setCanceled(true);
@@ -89,7 +91,7 @@ final class Impact {
     // The ambient flag marks an impact with a confirmed live physics body.
     private static void stun(ServerPlayer p,int ticks,boolean physics){
         p.stopUsingItem();
-        p.addEffect(new MobEffectInstance(Vorax.STUN,ticks,0,physics,false,false));
+        p.addEffect(new MobEffectInstance(Vorax.stun(),ticks,0,physics,false,false));
     }
     enum Style { WALL, ARC, LEFT, RIGHT }
     record Cast(Style style,Vec3 velocity){}
@@ -129,11 +131,11 @@ final class Impact {
         for(int tick=0;tick<34;tick++){
             var sweep=box.expandTowards(d);
             if(p.level().containsAnyLiquid(sweep))return false;
-            if(!p.level().noBlockCollision(p,sweep)){
+            if(!GameAccess.clear(p.level(),p,sweep)){
                 // Reject a blocked launch or a head strike. A later dry wall
                 // or floor is a valid backstop, provided it has dry footing.
-                if(tick==0&&!p.level().noBlockCollision(p,box.expandTowards(d.normalize().scale(.64))))return false;
-                if(d.y>0&&!p.level().noBlockCollision(p,box.move(0,d.y,0)))return false;
+                if(tick==0&&!GameAccess.clear(p.level(),p,box.expandTowards(d.normalize().scale(.64))))return false;
+                if(d.y>0&&!GameAccess.clear(p.level(),p,box.move(0,d.y,0)))return false;
                 var foot=box.getCenter().with(net.minecraft.core.Direction.Axis.Y,box.minY+.06);
                 var floor=p.level().clip(new ClipContext(foot,foot.add(0,-4.6,0),ClipContext.Block.COLLIDER,ClipContext.Fluid.ANY,p));
                 return floor.getType()==HitResult.Type.BLOCK&&p.level().getFluidState(floor.getBlockPos()).isEmpty();
@@ -160,7 +162,7 @@ final class Impact {
     // Mark the head as absent before the death ragdoll snapshots the mask.
     // Unlike severPart, this leaves no loose head in the world.
     static void consumeHead(ServerPlayer p){
-        if(!ModList.get().isLoaded("ragdollifiedamp"))return;
+        if(!Vorax.addon("ragdollifiedamp"))return;
         try{
             Class<?> config=Class.forName("com.raiiiden.ragdollifiedamp.config.AmputationConfig");
             for(String key:new String[]{"ENABLE_ON_DEATH","ENABLE_FOR_PLAYERS","HEADSHOTS_DECAPITATE"}){
@@ -177,8 +179,8 @@ final class Impact {
             com.mojang.logging.LogUtils.getLogger().warn("Vorax head mask unavailable",ex);
         }
     }
-    static void tick(PlayerTickEvent.Post event){
-        if(!(event.getEntity() instanceof ServerPlayer p))return;
+    static void tick(net.minecraft.world.entity.player.Player player){
+        if(!(player instanceof ServerPlayer p))return;
         UUID id=p.getUUID();long time=p.level().getGameTime();
         Doll d=dolls.get(id);
         if(d!=null&&(time>=d.until||downed(p)))endDoll(p);

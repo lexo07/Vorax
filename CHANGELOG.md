@@ -1,5 +1,30 @@
 # Changelog
 
+## [1.4](https://github.com/lexo07/Vorax/releases/tag/v1.4)
+
+### Features
+
+- Added Forge 1.20.1 support, including Ragdollified, Amputation and Player Revive.
+- With Ragdollified, you can see and hear Vorax feeding on your body in first person. Amputation lets it tear off an arm or bite off your head.
+- If Vorax eats your head, the screen goes black and game audio cuts out until you respawn.
+- Vorax remembers how you reacted in earlier encounters. Catch it peeking often enough and it may step out to face you.
+- Vorax keeps its distance in open caves, closes in through narrow passages and can wait for you to double back at a tunnel entrance.
+- A raised shield, a drawn bow or another player covering the opening can make Vorax back out of an ambush. It may also leave without attacking.
+- Added new stalking poses and a slower retreat from corners. Vorax lets go of the wall as it slips out of sight.
+- Vorax can climb over a barricade before its final strike if a route opens up.
+- Added falling stone and dust below ceiling grips, breathing behind cover and extra blood drips after feeding with Simple Blood.
+- Increased the volume of footsteps, attacks, growls and screams. Breathing and sniffing are unchanged.
+
+### Bug Fixes
+
+- Fixed Vorax sliding sideways or snapping its hand across the wall while peeking.
+- Fixed Vorax stepping out on the opposite side of a narrow pillar when trying to hide.
+- Fixed Vorax clipping through pointed dripstone while hiding.
+- Fixed some cave spawns favoring exposed ground over nearby cover.
+- Fixed Vorax waiting in plain sight or facing away from the entrance during an ambush.
+- Fixed Vorax walking past usable cover while investigating a sound.
+- Fixed repeated standoffs when neither side changed position.
+
 ## [1.3](https://github.com/lexo07/Vorax/releases/tag/v1.3)
 
 ### Features

@@ -1,0 +1,25 @@
+modLoader="javafml"
+loaderVersion="[47,48)"
+license="All Rights Reserved"
+
+[[mods]]
+modId="vorax"
+version="1.4"
+displayName="Vorax"
+authors="lexlavelock"
+displayURL="https://github.com/lexo07/Vorax"
+description='''A predator that stalks you through the darkness of caves you thought couldn’t get any worse.'''
+
+[[dependencies.vorax]]
+modId="forge"
+mandatory=true
+versionRange="[47.4.8,48)"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.vorax]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.20.1,1.20.2)"
+ordering="NONE"
+side="BOTH"

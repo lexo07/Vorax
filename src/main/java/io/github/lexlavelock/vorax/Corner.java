@@ -7,6 +7,16 @@ import net.minecraft.world.phys.Vec3;
 
 /** Keep the spine behind the return wall. Only the outside socket has to clear it. */
 record Corner(BlockPos feet, Direction forward, int side) {
+    // A held stare can be a bluff. Distinguish a player covering the
+    // opening from one who is simply waiting to see what happens next.
+    enum Response { BREAK, WAIT, YIELD }
+    static Response assess(double gap,boolean closing,boolean covered,boolean wounded,boolean followed){
+        if(gap<7.65)return Response.BREAK;
+        if(covered||wounded)return Response.YIELD;
+        if(!closing&&(gap>=10.5||followed))return Response.WAIT;
+        return Response.BREAK;
+    }
+    static final int RELEASE_TICKS=30, BACK_STEP_DELAY=RELEASE_TICKS-8;
     Direction openSide(){return side>0?forward.getCounterClockWise():forward.getClockWise();}
     BlockPos mouth(){return feet.relative(forward,2).relative(openSide());}
     private static final double SOCKET_DEPTH=.74, OUTER_EYE=.16;
@@ -30,6 +40,15 @@ record Corner(BlockPos feet, Direction forward, int side) {
     }
     Vec3 eyes(Vec3 center,double lean){
         return center.relative(openSide(),lean+OUTER_EYE).relative(forward,SOCKET_DEPTH).add(0,-.12,0);
+    }
+    // A single column has a second exposed edge. Project its centre back
+    // from the last sighting onto the actual depth of the retreating feet.
+    double pillarOffset(Vec3 focus,double back){
+        Vec3 fromWall=focus.subtract(Vec3.atBottomCenterOf(feet.relative(forward,2)));
+        Direction side=openSide();
+        double across=fromWall.x*side.getStepX()+fromWall.z*side.getStepZ();
+        double along=fromWall.x*forward.getStepX()+fromWall.z*forward.getStepZ();
+        return Math.clamp(-across*(2+back)/Math.max(1,along),-.8,.8);
     }
     // Follow the tangent from the last sight or footfall to the corner.
     // Keep the shoulders on the dark side and move the feet under the
@@ -69,15 +88,82 @@ record Corner(BlockPos feet, Direction forward, int side) {
             && s.open(open.relative(forward).above())&&s.open(open.relative(forward).above(2));
     }
 
+    // A hiding place seen from the end of a passage may be completely
+    // exposed halfway back. Check the angle of the actual return line.
+    boolean facesLane(Vec3 base,Vec3 approach){
+        Vec3 delta=approach.subtract(base);
+        double along=delta.dot(Vec3.atLowerCornerOf(forward.getNormal()));
+        double out=delta.dot(Vec3.atLowerCornerOf(openSide().getNormal()));
+        // The socket can clear the outside edge without exposing the
+        // spine. Keep the other shoulder behind a continuation of the wall.
+        return along>=4&&out>=-.15&&out<=.5+.184*(along-1.5);
+    }
+
+    boolean returnWall(Surface s){
+        Direction out=openSide();
+        BlockPos wall=feet.relative(forward,2),inside=wall.relative(out.getOpposite());
+        BlockPos first=feet.relative(out),second=first.relative(forward),gap=second.relative(forward);
+        if(!intact(s)||!s.floor(first)||!s.floor(second)||!s.floor(gap)||
+            !s.open(first.above())||!s.open(first.above(2))||!s.open(second.above())||!s.open(second.above(2))||
+            !s.open(feet.relative(forward).above(2))||!s.open(feet.relative(forward).above())||
+            !s.open(gap.relative(forward))||!s.clearPose(feet,4)||!s.clearPose(gap,4))return false;
+        for(int y=0;y<=2;y++){
+            var p=wall.above(y);
+            if(!s.level.getBlockState(p).isFaceSturdy(s.level,p,forward))return false;
+        }
+        return s.cell(inside.above())==Surface.SOLID&&s.cell(inside.above(2))==Surface.SOLID;
+    }
+
+    // Search near the witnessed entrance, never for an arbitrary dark
+    // square. Both a safe side step and a sightline past the jamb matter.
+    static Corner onReturn(Hunter h,Surface s,Vec3 way,Vec3 clue,int orbit){
+        if(!(s.level instanceof net.minecraft.server.level.ServerLevel level))return null;
+        Vec3 axis=clue.subtract(way).multiply(1,0,1);
+        if(axis.horizontalDistanceSqr()<49)return null;
+        Direction forward=Direction.getNearest(axis.x,0,axis.z);
+        BlockPos opening=BlockPos.containing(way);
+        Vec3 approach=way.lerp(clue,Math.min(.77,6/axis.horizontalDistance())).add(0,1.5,0);
+        Corner best=null;
+        double score=-Double.MAX_VALUE;
+        int rays=0;
+        int[] sides={orbit,-orbit};
+        for(int depth=-3;depth<=2;depth++)for(int across=1;across<=3;across++)for(int sign:sides){
+            var out=sign>0?forward.getCounterClockWise():forward.getClockWise();
+            var cell=opening.relative(forward,depth).relative(out,-across);
+            var edge=cell.relative(forward,2);
+            if(s.open(edge.above())&&s.open(edge.above(2)))continue;
+            var q=s.nearFloor(cell,1);
+            if(q==null)continue;
+            var c=new Corner(q,forward,sign);
+            var at=s.feet(q);
+            double span=at.distanceTo(h.position());
+            if(span<2.2||span>18||at.distanceToSqr(clue)<9*9||!c.facesLane(at,approach)||
+                !Forage.dark(level,q)||!c.returnWall(s))continue;
+            double height=s.open(q.above(3))?3.42:2.44;
+            Vec3 head=at.add(0,height,0);
+            boolean thin=s.open(q.relative(forward,3).above(height>3?2:1));
+            if(++rays>8)return best;
+            if(!Surface.cover(h,at.add(0,1.5,0),approach)||!Surface.cover(h,head,approach)||
+                !Surface.cover(h,at.add(0,1.5,0),clue.add(0,1.5,0))||
+                !Encounter.clear(s.level,c.eyes(head,c.lean(at,approach,thin)),approach,h))continue;
+            double value=-span*.38-s.level.getBrightness(LightLayer.BLOCK,q)-.55*Math.abs(depth+2)-.38*across;
+            if(value>score){best=c;score=value;}
+        }
+        return best;
+    }
+
     // Called only on a change of stalking destination. The 13 x 13 neighborhood
     // uses cached block masks. Ray-check at most ten plausible edges.
     static Corner find(Hunter h,Surface s,Vec3 anchor,BlockPos previous,int orbit,boolean uncertain,boolean work){
+        return find(h,s,anchor,previous,orbit,uncertain,work,6);
+    }
+    static Corner find(Hunter h,Surface s,Vec3 anchor,BlockPos previous,int orbit,boolean uncertain,boolean work,int radius){
         BlockPos origin=h.blockPosition();
         Corner pick=null;
         double best=-Double.MAX_VALUE;
         int rays=0;
         Vec3 focus=anchor.add(0,1.54,0);
-        for(int r=0;r<=6;r++)for(int i=-r;i<=r;i++)for(int j=-r;j<=r;j++){
+        for(int r=0;r<=radius;r++)for(int i=-r;i<=r;i++)for(int j=-r;j<=r;j++){
             if(Math.max(Math.abs(i),Math.abs(j))!=r)continue;
             BlockPos base=origin.offset(i,0,j);
             double dx=focus.x-base.getX()-.5,dz=focus.z-base.getZ()-.5;
@@ -93,7 +179,7 @@ record Corner(BlockPos feet, Direction forward, int side) {
             Vec3 center=s.feet(q).add(0,tall?3.42:2.44,0);
             for(int sign=-1;sign<=1;sign+=2){
                 var candidate=new Corner(q,front,sign);
-                if(!candidate.intact(s))continue;
+                if(!candidate.intact(s)||!s.clearPose(q,tall?4:3))continue;
                 var side=candidate.openSide();
                 BlockPos outside=q.relative(side),lip=outside.relative(front);
                 if(!s.open(outside.above())||!s.open(outside.above(2))||
@@ -110,6 +196,7 @@ record Corner(BlockPos feet, Direction forward, int side) {
                     // a thick wall must not stop the investigation there.
                     if(!(uncertain||work)||!Encounter.clear(h.level(),eye,focus.relative(side,work?1:3),h))continue;
                 }
+                if(!s.clearPose(lip,tall?4:3))continue;
                 double score=-r*.66-1.15*h.level().getBrightness(LightLayer.BLOCK,q)
                     -.32*Math.abs(distance-15)+(sign==orbit?.36:0);
                 if(score>best){best=score;pick=candidate;}

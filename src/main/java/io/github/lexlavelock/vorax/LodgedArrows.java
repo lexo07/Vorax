@@ -131,7 +131,7 @@ final class LodgedArrows {
                 display=new WeakReference<>(arrow);
             }
             stack.pushPose();
-            stack.mulPose(bone.pose);
+            MeshAccess.apply(stack,bone.pose);
             stack.translate(point.x,point.y,point.z);
             stack.mulPose(angle);
             float age=t-since;
